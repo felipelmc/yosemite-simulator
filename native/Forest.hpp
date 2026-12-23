@@ -26,6 +26,8 @@ struct PineMesh {
   vector<PineVertex> vertices;
   vector<uint32_t> indices;
   int ends[4]{};
+  // Start of each three-needle fascicle or lobed blade in the close mesh.
+  vector<uint32_t> bladeStarts;
   int prototype, layer = 0;
   int order = 0;
   float origin = 0;
@@ -163,6 +165,7 @@ struct PineMesh {
       float along = inner ? .22f + .77f * t : .04f + .95f * t;
       V3 socket = base + (tip - base) * along;
       float axial = .28f + .91f * t + .51f * hash(order, j, 63);
+      bladeStarts.push_back(vertices.size());
       for (int k = -1; k <= 1; ++k) {
         int key = 3 * j + k + 1;
         float seed = hash(order, key, 62);
@@ -249,6 +252,7 @@ struct PineMesh {
       float twist = 1.17f * (variation(81) - .5f);
       V3 root = socket + l * (dir * .16f + normal * .034f);
       float r = l * .023f;
+      bladeStarts.push_back(vertices.size());
       int petiole = add(socket - wing * r, normal, support, 2.45f, -.16f, shade);
       add(socket + wing * r, normal, support, 2.55f, -.16f, shade);
       add(socket - normal * r, -normal, support, 2.5f, -.16f, shade);

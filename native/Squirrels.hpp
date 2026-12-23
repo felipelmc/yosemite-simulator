@@ -12,13 +12,13 @@ struct Squirrels {
   struct Animal {
     int stop;
     Action action = Feeding;
-    float phase = 0, elapsed = 0, calm = 0;
+    float phase = 0, elapsed = 0, calm = 0, attention = 0, wary = 0;
     bool forest() const { return stop == forestStop; }
   };
   Animal animals[2] = {{forestStop}, {5}};
   struct Pose {
     V3 p, forward, up;
-    float sit, run, cycle, alarm;
+    float sit, run, cycle, alarm, step, watch, stride, wary;
   };
   static V3 ground(const Land &land, float x, float z) { return {x, land.y(x, z), z}; }
   // Match Scans::scatter's tilt and seating. The perch is a sampled point on
@@ -63,6 +63,34 @@ struct Squirrels {
     float lean = (seed.z - .44f) * (.047f + .097f * seed.w * seed.w);
     return tree.pos.xyz + V3{0, h, 0} + normal * (r * .99f) + along(seed.x) * (h * lean);
   }
+  // Recover the same footfalls in either direction. First accelerate on the
+  // perch, then brake on the bark. The return includes a short listening stop.
+  static float route(float elapsed, bool tree, bool returning) {
+    float ascent = tree ? .6f : 0.f;
+    float vertical = tree ? (returning ? 1.10f : .88f) : 0.f;
+    float flat = returning ? 2.22f : 1.59f;
+    float time = elapsed;
+    if (returning) {
+      // At the third landing on the ground the body weight shifts back.
+      // Match position and derivative on both sides of the dwell.
+      float contact = vertical + .7841f;
+      float d = time - contact;
+      float coast = std::max(0.f, std::max(-d, d - .29f));
+      if (coast < .06f)
+        coast *= smooth(0, .06f, coast);
+      time = contact + (d < 0 ? -coast : coast);
+    }
+    float t = returning ? flat + vertical - time : time;
+    if (t <= 0)
+      return 0;
+    if (t >= flat + vertical)
+      return 1 + ascent;
+    bool climbing = t > flat;
+    float u = climbing ? (t - flat) / vertical : t / flat;
+    // Smoothly join the faster middle strides to the two end contacts.
+    u = u - .24f * sinf(tau * u) / tau - (climbing ? .019f : .011f) * sinf(2 * tau * u);
+    return climbing ? 1 + ascent * u : u;
+  }
   static Pose pose(const Land &land, const Animal &s) {
     V3 a = home(land, s), vertical = {0, 1, 0};
     auto tree = s.forest() ? pine(land) : nullptr;
@@ -72,58 +100,98 @@ struct Squirrels {
     V3 normal = Skin::norm((a - target) * V3{1, 0, 1});
     V3 landing = tree ? bark(*tree, .65f, normal) : target;
     float q = std::min(s.phase, 1.f), climb = std::max(0.f, s.phase - 1);
-    V3 p = mix(a, landing, q);
-    float leaps = tree ? 8 : 9;
-    float wave = (q * leaps + climb * 5) * tau;
-    float moving = s.action == Escape || s.action == Returning ? 1.f : 0.f;
-    float running = smooth(0, .04, s.phase) * (1 - smooth(1.47, 1.58, s.phase)) * moving;
-    float jump = sq(sinf(.5f * wave));
-    float turn = s.action == Turning ? smooth(0, .41f, s.elapsed)
-                                     : (s.action == Returning || s.action == Settling ? 1 : 0);
+    bool back = s.action == Returning || s.action == Settling;
+    float turn = s.action == Turning
+                     ? .55f * smooth(.02f, .24f, s.elapsed) + .45f * smooth(.21f, .49f, s.elapsed)
+                     : (back ? 1 : 0);
     float startled =
-        s.action == Startled ? smooth(0, .16f, s.elapsed) * (1 - smooth(.21f, .36f, s.elapsed)) : 0.f;
+        s.action == Startled ? smooth(0, .11f, s.elapsed) * (1 - smooth(.20f, .38f, s.elapsed)) : 0.f;
     float rest = s.action == Feeding    ? 1
-                 : s.action == Startled ? 1 - smooth(.16f, .36f, s.elapsed)
-                 : s.action == Settling ? smooth(0, .39f, s.elapsed)
+                 : s.action == Startled ? 1 - smooth(.16f, .40f, s.elapsed)
+                 : s.action == Settling ? smooth(.16f, .56f, s.elapsed)
                                         : 0;
-    float h = land.y(p.x, p.z);
-    float jumpHeight = .131f;
-    if (s.forest()) {
-      h = lerp(h, a.y, 1 - smooth(0, .17f, q));
-      h = lerp(h, landing.y, smooth(.868f, 1, q));
-      jumpHeight += .17f * (1 - smooth(0, .18, q)) + .155f * smooth(.84, 1, q);
-    } else {
-      // Spring across the broken log, whose crown juts above the footpath.
-      h += .73f * smooth(.39f, .62f, q) * (1 - smooth(.79f, .96f, q));
-    }
-    p.y = h + jump * jumpHeight;
-    float angle = atan2f(-normal.z, -normal.x);
+    float moving = s.action == Escape || s.action == Returning ? 1.f : 0.f;
+    float stride = q * 9 + 10 * climb, strides = tree ? 15.f : 9.f;
+    float cycle = back ? strides - stride : stride;
+    float running = moving * smooth(0, .32f, cycle) * smooth(strides, strides - .39f, cycle);
+    float pause = back ? smooth(.35f, .034f, fabsf(q - 2.f / 3) * 9) : 0;
+    running *= 1 - pause;
+    // The hind paws leave together, then the forepaws catch the landing
+    // before the rear feet swing through. Keep a compression interval.
+    float u = cycle - floorf(cycle);
+    float flight = clamp((u - .108f) / .734f, 0.f, 1.f);
+    float jump = 4 * flight * (1 - flight);
+    int number = int(floorf(cycle));
+    float height = (.069f + .038f * hash(number, s.stop)) * (back ? .79f : 1.f);
+    if (tree && stride < 1)
+      height = .262f;
+    if (tree && stride > 8 && stride <= 9)
+      height = .215f;
+    if (!tree && stride > 6 && stride < 7)
+      height = .193f;
+    V3 p = mix(a, landing, q);
+    // A shallow S bends around the ferns and straightens before the tree.
+    V3 lateral = simd_cross(-normal, vertical);
+    float bend = tree ? -.24f : .12f;
+    float arc = bend * sq(sinf(q * tau * .5f));
+    p += lateral * arc;
+    auto surface = [&](float x, float z, float t) {
+      float h = land.y(x, z);
+      if (tree) {
+        h = lerp(h, a.y, smooth(.108f, .001f, t));
+        h = lerp(h, landing.y, smooth(.884f, 1, t));
+      } else {
+        // Top of the deadfall at Vernal Fall sampled on the line of
+        // travel. The seventh and eighth footfalls are on its bark.
+        h += .425f * smooth(.665f, .769f, t) - .118f * smooth(.783f, .897f, t) -
+             .307f * smooth(.897f, .999f, t);
+      }
+      return h;
+    };
+    p.y = surface(p.x, p.z, q) + jump * height;
+    float distance = simd_distance(a.xz, landing.xz);
+    float angle = atan2f(-normal.z, -normal.x) + bend * tau * .5f * sinf(q * tau) / distance;
     float heading = s.forest() ? .60f : 2.10f;
     float facing = angle;
-    if (s.action == Feeding || s.action == Startled)
+    float pivot = 0;
+    if (s.action == Feeding || s.action == Startled) {
       facing = heading + Wildlife::turn(angle - heading) * (1 - rest);
-    if (s.action == Settling)
-      facing = angle + tau * .5f + Wildlife::turn(heading - angle - tau * .5f) * rest;
+      pivot = 1 - rest;
+    }
+    if (s.action == Settling) {
+      pivot = smooth(.04f, .36f, s.elapsed);
+      facing = angle + tau * .5f + Wildlife::turn(heading - angle - tau * .5f) * pivot;
+    }
+    if (s.action == Turning)
+      pivot = turn;
     V3 forward = along(facing), up = vertical;
-    if (tree) {
-      float rise = smooth(.882f, 1, q) * tau * .25f;
+    float rise = 0;
+    if (tree && q >= .884f) {
+      rise = smooth(.884f, 1, q) * tau * .25f;
       if (s.phase > 1) {
-        // Wrap around the pine in a shallow helix. Delay the outward
-        // lean until both hind feet clear the flared base.
         float wrap = .93f * smooth(.02f, .58f, climb);
         normal = along(atan2f(normal.z, normal.x) + wrap);
         forward = -normal;
-        p = bark(*tree, .65f + climb * 3.62f, normal);
-        p += normal * jump * .024f;
+        p = bark(*tree, .65f + climb * 3.62f, normal) + normal * jump * .025f;
       }
-      up = vertical * cosf(rise) + normal * sinf(rise);
-      forward = forward * cosf(rise) + vertical * sinf(rise);
+    } else {
+      float dx = .08f / distance;
+      V3 b = p + forward * .08f, c = p - forward * .08f;
+      rise = atanf((surface(b.x, b.z, q + dx) - surface(c.x, c.z, q - dx)) / .16f);
+      rise = clamp(rise, -.39f, .45f) * smooth(0, .033f, q) * (tree ? smooth(.884f, .848f, q) : 1.f);
     }
+    up = vertical * cosf(rise) - forward * sinf(rise);
+    forward = forward * cosf(rise) + vertical * sinf(rise);
     V3 side = simd_cross(forward, up);
     if (s.action != Settling)
       forward = forward * cosf(turn * tau * .5f) + side * sinf(turn * tau * .5f);
-    float gait = turn > .5f ? -wave : wave;
-    return {p, forward, up, rest, running, gait, startled};
+    float step = sinf(tau * pivot);
+    p += up * (.018f * fabsf(step));
+    float watching = s.action == Watching  ? smooth(0, .23f, s.elapsed)
+                     : s.action == Turning ? smooth(.21f, 0, s.elapsed)
+                                           : pause;
+    float reach = lerp(distance / 9, .362f, smooth(.951f, 1.034f, s.phase)) / 1.07f;
+    return {p, forward, up, rest, running, cycle * tau, startled, step, watching, reach, s.wary};
   }
   void advance(const Land &land, const Walker &player, double dt) {
     for (auto &s : animals) {
@@ -133,7 +201,12 @@ struct Squirrels {
       }
       V3 a = home(land, s);
       float d = hypotf(a.x - player.x, a.z - player.z);
-      bool near = d < (player.cycling ? 3.65f : 2.58f);
+      float threshold = player.cycling ? 3.65f : 2.58f;
+      bool near = d < threshold;
+      // Before the flight threshold, stop handling the nut and watch the
+      // approach. The ears and head settle more slowly once the visitor leaves.
+      float concern = smooth(threshold + 1.63f, threshold + .28f, d);
+      s.wary = lerp(s.wary, concern, 1 - expf(-float(dt) * (concern > s.wary ? 16.f : 3.f)));
       auto change = [&](Action action) {
         s.action = action;
         s.elapsed = 0;
@@ -149,11 +222,11 @@ struct Squirrels {
             change(Startled);
           break;
         case Startled:
-          if (s.elapsed > .36f)
+          if (s.elapsed > .40f)
             change(Escape);
           break;
         case Escape:
-          s.phase = std::min(end, s.phase + delta * (s.phase < 1 ? .69f : .77f));
+          s.phase = route(s.elapsed, s.forest(), false);
           if (s.phase >= end) {
             s.calm = 0;
             change(Watching);
@@ -164,24 +237,34 @@ struct Squirrels {
             s.calm = 0;
           else
             s.calm += delta;
-          if (s.calm > 3.9f)
+          if (s.calm > 3.51f)
             change(Turning);
           break;
         case Turning:
-          if (s.elapsed > .41f)
+          if (s.elapsed > .49f)
             change(Returning);
           break;
         case Returning:
-          s.phase = std::max(0.f, s.phase - delta * (s.phase > 1 ? .53f : .48f));
+          // Wait on the landing if someone has stepped onto the perch.
+          if (d < threshold + .37f && fabsf(s.phase - 2.f / 3) < .0002f)
+            s.elapsed -= delta;
+          s.phase = route(s.elapsed, s.forest(), true);
           if (s.phase <= 0)
             change(Settling);
           break;
         case Settling:
-          if (s.elapsed > .39f)
+          if (s.elapsed > .56f)
             change(Feeding);
           break;
         }
       }
+      // Head tracking has its own time constant. Never flip the gaze
+      // instantaneously if the observer crosses the rear blind spot.
+      auto body = pose(land, s);
+      V3 to = player.eye() - body.p;
+      float yaw = atan2f(simd_dot(to, simd_cross(body.forward, body.up)), simd_dot(to, body.forward));
+      float aim = clamp(yaw, -.91f, .91f) * smooth(3.14f, 2.31f, fabsf(yaw));
+      s.attention = lerp(s.attention, aim, 1.f - expf(-float(dt) * (near ? 21.f : 10.f)));
     }
   }
   V3 focus(const Land &land, const Walker &player) const {
@@ -195,7 +278,7 @@ struct Squirrels {
 
   // A single skin from rump to throat. The pale underside belongs to the
   // coat, keeping its edges soft as the spine flexes through a bound.
-  static void trunk(Skin &skin, V3 hip, V3 skull, V3 coat, V3 cream, float sit) {
+  static void trunk(Skin &skin, V3 hip, V3 skull, V3 coat, V3 cream, float sit, float flex) {
     constexpr int sides = 22;
     struct Ring {
       float t, radius, width, arch;
@@ -211,7 +294,7 @@ struct Squirrels {
     V3 points[n][sides];
     for (int i = 0; i < n; i++) {
       auto r = rings[i];
-      V3 center = mix(hip, skull, r.t) + dorsal * (r.arch * (.7f + sit * .62f));
+      V3 center = mix(hip, skull, r.t) + dorsal * (r.arch * (.77f + sit * .62f + 1.23f * flex));
       for (int j = 0; j < sides; j++) {
         float angle = j * tau / sides;
         points[i][j] = center + dorsal * (r.radius * cosf(angle)) + side * (r.width * sinf(angle));
@@ -269,19 +352,27 @@ struct Squirrels {
 
   // Integrate the tangent from the base. A twitch starts at the rump and
   // travels to the tip, preserving the length even when the curl opens.
-  static void plume(Skin &skin, V3 joint, float time, float gait, float sit, float run) {
+  static void plume(Skin &skin, V3 joint, float time, const Pose &pose, float listen) {
     constexpr int rings = 24, count = 14;
     V3 points[2][count], centers[2];
     V3 fur = {.082f, .074f, .063f}, silver = {.55f, .535f, .49f};
     V3 p = joint;
     for (int i = 0; i <= rings; i++) {
       float t = float(i) / rings;
-      float delayed = time - .18f * t;
-      float flick = powf(.5f + .5f * sinf(delayed * 2.14f + .47f), 18);
-      float pulse = .079f * sinf(delayed * 1.74f) + .15f * flick * sinf(14 * delayed);
-      float arc = .17f + 2.28f * smooth(.00f, .88f, t) + .88f * smooth(.72f, 1.f, t);
-      float pitch = lerp(.38f * cosf(4.3f * t) + .51f * run * sinf(gait - t * 3.1f), arc + pulse, sit);
-      float yaw = .11f * sinf(delayed * 2.6f - 4 * t) + .21f * flick + .17f * run * sinf(gait * .53f - t * 5);
+      float delayed = time - .205f * t;
+      float still = 1 - pose.run;
+      float flick = sq(smooth(.69f, .98f, sinf(delayed * 2.42f + .86f * sinf(delayed * 1.71f))));
+      float pulse = .072f * sinf(delayed * 1.74f) + .34f * flick * sinf(12 * delayed);
+      // The tail curls toward the shoulder when still, streams behind
+      // in flight and helps counter a turn before the haunches follow.
+      float arc = .19f + 2.29f * smooth(.00f, .855f, t) + .79f * smooth(.68f, 1.f, t);
+      arc += .83f * pulse - .095f * listen - .31f * pose.alarm;
+      float stream = .27f + .28f * cosf(4.5f * t) + .25f * pose.watch;
+      stream += pose.run * (.36f * sinf(pose.cycle - t * 4.3f) - .125f);
+      stream += still * (.24f * sinf(delayed * 2.51f - 3.6f * t) + .77f * pulse);
+      float pitch = lerp(stream, arc, pose.sit);
+      float yaw = .11f * sinf(delayed * 2.6f - 4 * t) + still * (.37f * flick - .38f * pose.step) +
+                  .15f * pose.run * sinf(pose.cycle * .5f - t * 4.2f);
       V3 dir = {-cosf(pitch) * cosf(yaw), sinf(pitch) * cosf(yaw), sinf(yaw)};
       if (i)
         p += dir * (.347f / rings);
@@ -341,19 +432,43 @@ struct Squirrels {
       paw *= 1.43f;
       cream *= 1.16f;
     }
-    V3 hip = {-.067f + .038f * sit, .066f + .002f * sit, 0};
-    V3 chest = {.052f - .039f * sit, .079f + .062f * sit + .003f * sinf(time * 4), 0};
-    V3 skull = chest + V3{.045f - .021f * sit, .018f + .023f * sit, 0};
-    float nibble = sit * (1 - a.alarm) * smooth(-.51f, .11f, sinf(time * 2.21f + .5f));
-    float chew = nibble * sinf(time * 23);
-    skull.y += .017f * a.alarm + .0035f * chew;
+    // Short bouts of chewing separated by still, raised-head listening
+    // poses. Let the eyes lead the shoulder shift, and the paws lag the jaw.
+    auto pause = [](float t) {
+      float p = t * 2.25f + .54f * sinf(t * 1.42f + .8f) + .17f * sinf(t * 2.15f);
+      return smooth(.32f, .69f, -sinf(p));
+    };
+    float listen = sit * lerp(pause(time), 1.f, a.wary);
+    float lift = sit * lerp(pause(time - .048f), 1.f, a.wary);
+    float nibble = sit * (1 - a.alarm) * (1 - listen);
+    float bitePhase = time * 29.2f + .83f * sinf(4.38f * time);
+    float chew = nibble * sinf(bitePhase) * (.67f + .33f * sinf(time * 8.34f));
+    float roll = sinf(3.5f * time + .46f * sinf(3 * time));
+    float breath = .0022f * sinf(time * 6.48f + .51f * sinf(time * 1.84f));
+    float glanceSide = smooth(-.25f, .28f, sinf(1.12f * time));
+    float yaw = glance * (sit * .26f + .56f * listen + .71f * a.alarm + .85f * a.watch);
+    yaw += .108f * roll * nibble + listen * (.21f - .44f * glanceSide);
+    yaw += a.watch * (.27f * sinf(time * 2.12f) - .11f) + .39f * a.step;
+    yaw = clamp(yaw, -.96f, .96f);
+    float dip = -.10f - .34f * nibble + .16f * a.alarm + .19f * listen + .18f * a.watch;
+    dip += .045f * chew + .054f * sinf(3.73f * time) + .081f * run * sinf(gait + 2.12f);
+    float extend = .5f - .5f * cosf(gait);
+    float flex = run * (1 - extend);
+    float pitch = run * sinf(gait - .19f);
+    float brace = .006f * fabsf(a.step);
+    V3 hip = {-.067f + .038f * sit + .022f * flex - .008f * run * extend,
+              .066f + .002f * sit + .004f * lift - .011f * pitch - brace, 0};
+    V3 chest = {
+        .052f - .033f * sit - .014f * lift + .004f * nibble * roll - .016f * flex + .008f * run * extend,
+        .079f + .057f * sit + .022f * lift + .017f * pitch - .015f * flex + .012f * a.watch + breath - brace,
+        0};
+    V3 skull =
+        chest + V3{.045f - .021f * sit,
+                   .018f + .023f * sit + .017f * a.alarm - .0034f * chew + .015f * a.watch + .004f * listen,
+                   .011f * yaw};
     V3 back = hip + V3{-.042f, .015f, 0};
-    trunk(skin, hip, skull, coat, cream, sit);
-    plume(skin, back, time, gait, sit, run);
-    float forage = 1 - smooth(-.67f, .11f, sinf(time * 2.21f + .5f));
-    float curious = forage * sit * (1 - a.alarm);
-    float yaw = glance + .18f * sinf(1.93f * time) + .27f * curious * sinf(1.41f * time);
-    float dip = -.16f - .20f * nibble + .25f * a.alarm + .22f * curious + .052f * sinf(3 * time);
+    trunk(skin, hip, skull, coat, cream, sit, flex);
+    plume(skin, back, time, a, listen);
     V3 f = along(yaw) * cosf(dip) + V3{0, sinf(dip), 0};
     V3 side = along(yaw + tau * .25f), up = simd_cross(side, f);
     auto head = [&](float x, float y, float z) { return skull + x * f + y * up + z * side; };
@@ -368,7 +483,7 @@ struct Squirrels {
                {head(.053f, -.007f, 0), .012, .014, cheek * .93f},
                {head(.057f, -.006f, 0), .006, .008, gray}},
               17, Skin::Jaw, side);
-    V3 nose = head(.057f, -.006f, 0) + up * (.001f * sinf(time * 16));
+    V3 nose = head(.057f, -.006f, 0) + up * (.0014f * sinf(time * 24) * (1 - nibble));
     skin.skin({{nose - f * .005f, .006, .008, gray * .5f},
                {nose, .0057, .008, dark},
                {nose + f * .004f, .003, .005, dark * .59f}},
@@ -379,18 +494,21 @@ struct Squirrels {
                {chin + f * .010f, .003, .008, cream}},
               11, Skin::Jaw, side);
     // The nut is rolled by the forepaws between bites, then briefly lowered.
-    V3 nutAxis = Skin::norm(up + side * (.29f * sinf(time * 3.6f)) + f * .24f);
-    V3 acorn = head(.054f, -.035f + .003f * chew - .013f * a.alarm - .016f * curious, 0);
+    V3 nutAxis = Skin::norm(up + side * (.45f * sit * roll) + f * (.14f + .21f * nibble));
+    V3 bite = head(.051f, -.035f + .0019f * chew, .002f * roll);
+    V3 lowered = chest + V3{.066f + .003f * roll, -.016f + .006f * roll, .009f * yaw};
+    // Close the incisors around the acorn before releasing the paws.
+    // Its scale and topology remain constant through flight and recovery.
+    float carry = std::min(1.f, smooth(.96f, .67f, sit) + a.alarm);
+    V3 acorn = mix(bite, lowered, listen * (1 - carry));
+    acorn = mix(acorn, head(.058f, -.025f, 0), carry);
     size_t nutStart = skin.output.size();
-    if (sit > .001) {
-      V3 nut = mix(chin, acorn, sit);
-      skin.skin({{nut - nutAxis * .014f * sit, .006f * sit, .006f * sit, {.103, .039, .007}},
-                 {nut - nutAxis * .004f * sit, .0135f * sit, .0135f * sit, {.26, .094, .022}},
-                 {nut + nutAxis * .009f * sit, .010f * sit, .010f * sit, {.352, .15, .05}},
-                 {nut + nutAxis * .014f * sit, .003f * sit, .003f * sit, {.215, .068, .021}}},
-                12, Skin::Plain, side);
-      skin.bead(nut - nutAxis * (.008f * sit), V3{.013, .007, .013} * sit, {.077, .032, .013});
-    }
+    skin.skin({{acorn - nutAxis * .014f, .006f, .006f, {.103, .039, .007}},
+               {acorn - nutAxis * .004f, .0135f, .0135f, {.26, .094, .022}},
+               {acorn + nutAxis * .009f, .010f, .010f, {.352, .15, .05}},
+               {acorn + nutAxis * .014f, .003f, .003f, {.215, .068, .021}}},
+              12, Skin::Plain, side);
+    skin.bead(acorn - nutAxis * .008f, V3{.013, .007, .013}, {.077, .032, .013});
     // Ear rims, the orbital halo, acorn and digits need a much shorter coat.
     auto shortCoat = [&](size_t start) {
       for (size_t i = start; i < skin.output.size(); ++i) {
@@ -404,9 +522,10 @@ struct Squirrels {
     for (float s : {-1.f, 1.f}) {
       size_t earStart = skin.output.size();
       V3 ear = head(-.021f, .024f, s * .023f);
-      float twitch = powf(std::max(0.f, sinf(time * 4.18f + s * 1.62f)), 16);
+      float twitch = powf(std::max(0.f, sinf(time * (3.31f + s * .52f) + s * 1.62f)), 21) +
+                     listen * (.48f + .34f * s) + .66f * a.alarm;
       V3 tip =
-          ear + up * (.045f - .021f * run) - f * (.011f + .027f * run + .007f * twitch) + side * (s * .011f);
+          ear + up * (.045f - .021f * run) - f * (.013f + .026f * run - .013f * twitch) + side * (s * .011f);
       V3 inside = Skin::norm(f * .87f + side * s * (.56f - .23f * twitch));
       V3 lateral = Skin::norm(simd_cross(tip - ear, inside));
       skin.skin({{ear, .009, .011, gray},
@@ -424,7 +543,8 @@ struct Squirrels {
       // the surrounding fur instead of stacking a white sphere underneath.
       V3 normal = Skin::norm(side * s + f * .37f + up * .12f), tangent = Skin::norm(f - side * s * .37f);
       V3 socket = head(.0185f, .0085f, s * .033f);
-      float blink = 1 - .91f * powf(std::max(0.f, cosf(time * 1.684f + 1.77f)), 560);
+      float blink =
+          1 - .91f * powf(std::max(0.f, cosf(time * 1.684f + 1.77f + .68f * sinf(time * 1.28f))), 560);
       constexpr int steps = 18;
       DetailVertex rows[2][steps];
       for (int ring = 0; ring < 7; ring++) {
@@ -473,15 +593,38 @@ struct Squirrels {
       }
 
       shortCoat(earStart);
-      float beat = gait + s * .19f, stride = run * sinf(beat);
       float grip = 1 - fabsf(a.up.y);
-      // Give the hind foot a long lever and round the thigh independently
-      // so a fully flexed knee doesn't turn the haunch into a sharp corner.
+      // Phase measured from each paw's middle of stance. During contact
+      // subtract the actual forward travel. In recovery sweep under the
+      // shoulder and reach ahead of the next landing. The slight stagger
+      // lets each pair catch the animal separately, as in a bound.
+      auto contact = [&](float center) {
+        float t = gait / tau - center - s * .014f;
+        return t - floorf(t);
+      };
+      auto anchor = [&](float t) {
+        // Unity slope near contact, capped extension through recovery.
+        float phase = std::min(t, 1 - t);
+        float across = std::min(phase, .073f) + .027f * smooth(.073f, .18f, phase);
+        return (t < .5f ? -1.f : 1.f) * across * smooth(.5f, .235f, phase) * a.stride;
+      };
+      float rear = contact(.037f), front = contact(-.088f);
+      float heelLift = run * smooth(.068f, .28f, rear) * smooth(.79f, .44f, rear);
+      float recover = run * smooth(.082f, .45f, rear) * smooth(.92f, .64f, rear);
+      float replant = std::max(0.f, s * a.step);
       V3 thigh = hip + V3{.008, -.009, s * .033f};
-      V3 knee = thigh + V3{.030f + .018f * stride, -.020f, s * .005f};
-      V3 heel = {hip.x - .025f + .045f * stride, .015f + run * .029f * sq(sinf(beat * .5f)),
-                 s * (.035f + .022f * grip)};
-      V3 ball = heel + V3{.049, -.008, s * .005f};
+      V3 heel = {hip.x - .025f + run * (.015f + anchor(rear) - (hip.x + .067f)),
+                 .015f + .018f * recover + .023f * heelLift + .016f * replant,
+                 s * (.035f + .022f * grip + .009f * recover)};
+      V3 ball = heel + V3{.049f - .009f * heelLift, -.008f - .024f * heelLift, s * .005f};
+      // Push the knee forward as the rear foot comes past the haunch.
+      // A folded ankle straightens through toe-off, then folds on recovery.
+      V3 leg = heel - thigh;
+      float reach = simd_length(leg.xy);
+      V3 knee = mix(thigh, heel, .46f);
+      V3 flexion = Skin::norm(V3{std::max(.033f, -leg.y), leg.x * .61f, 0});
+      knee += flexion * sqrtf(std::max(.00003f, .00242f - sq(.47f * reach)));
+      knee.z += s * (.005f + .004f * recover);
       skin.skin({{thigh + V3{-.036, .008, 0}, .010, .008, gray},
                  {thigh + V3{-.026, .008, 0}, .031, .019, gray},
                  {thigh, .043, .025, coat},
@@ -498,12 +641,20 @@ struct Squirrels {
                  {ball + V3{.009, 0, 0}, .003, .008, paw}},
                 8);
       V3 arm = chest + V3{-.012, .003, s * .03f};
-      V3 elbow = arm + V3{-.004f - run * .021f * cosf(beat), -.031f, s * .013f};
-      V3 grasp = acorn + side * (.0125f * s) - up * (.005f + .0015f * s + .002f * chew);
-      V3 hand = mix(
-          V3{.096f - .047f * stride, .009f + .035f * run * sq(sinf(.5f * beat)), s * (.033f + .022f * grip)},
-          grasp, sit);
-      V3 wrist = mix(elbow, hand, .73f) - V3{0, .008, 0};
+      float draw = run * smooth(.083f, .36f, front) * smooth(.89f, .54f, front);
+      float shift = .0023f * s * roll;
+      V3 grasp = acorn + side * (.0125f * s) - up * (.005f + .0015f * s + shift + .001f * chew);
+      float padX = .096f + run * (anchor(front) - .026f);
+      V3 hand = mix(V3{padX, .009f + .043f * draw + .016f * std::max(0.f, -s * a.step),
+                       s * (.033f + .022f * grip + .004f * draw)},
+                    grasp, sit);
+      V3 bones = hand - arm;
+      V3 elbow = mix(arm, hand, .46f);
+      float reachArm = simd_length(bones.xy);
+      elbow += Skin::norm(V3{std::min(-.016f, bones.y), -bones.x, 0}) *
+               sqrtf(std::max(.000033f, .00192f - sq(.43f * reachArm)));
+      elbow.z += s * (.012f + .011f * sit);
+      V3 wrist = mix(elbow, hand, .71f) + V3{-.004f, -.005f + .009f * draw, 0};
       skin.skin({{arm + V3{0, .018, 0}, .014, .010, gray},
                  {arm, .023, .016, coat},
                  {mix(arm, elbow, .65f), .021, .016, coat},
@@ -514,7 +665,7 @@ struct Squirrels {
       size_t toesStart = skin.output.size();
       for (int j = -2; j <= 2; j++) {
         V3 toe = ball + V3{.003, 0, j * .0049f};
-        V3 nail = toe + V3{.018f - .002f * abs(j), -.003f, j * .002f};
+        V3 nail = toe + V3{.018f - .002f * abs(j), -.003f - .006f * heelLift, j * .002f};
         skin.skin({{toe, .0036, .0025, paw},
                    {nail, .002, .0018, cheek},
                    {nail + V3{.005, -.003, 0}, .0004, .0004, dark}},
@@ -545,10 +696,7 @@ struct Squirrels {
       Skin skin = {output, a.p, a.forward, a.up, side, 1.07f, d < 12};
       skin.reference = player.eye();
       skin.detail = .59f * smooth(9, 2, d);
-      V3 to = player.eye() - a.p;
-      float look = clamp(atan2f(simd_dot(to, side), simd_dot(to, a.forward)), -.79f, .79f);
-      model(skin, a, float(time) + (s.forest() ? 0 : 3.16f),
-            look * (.42f + .54f * a.alarm + .68f * (s.action == Watching)), s.forest());
+      model(skin, a, float(time) + (s.forest() ? 0 : 3.16f), s.attention, s.forest());
     }
   }
 };

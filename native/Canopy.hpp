@@ -66,3 +66,100 @@ inline void canopyShelter(PineMesh &tree) {
     v.material.w += .375f * clamp(occ, 0.f, 1.f);
   }
 }
+
+// The medium mesh is a contraction of the close mesh. At the end of
+// the morph every surviving triangle uses exactly the same three points,
+// texture coordinates, lights and wind pivots as the next draw range.
+struct CrownDetail {
+  static constexpr int levels = 5, folded = 4;
+  vector<uint32_t> target;
+  int start = 0;
+  explicit CrownDetail(PineMesh &m) {
+    const int close = m.ends[3], support = m.ends[2];
+    start = close;
+    target.resize(m.vertices.size());
+    bool oak = m.prototype >= 8;
+    if (!oak)
+      m.vertices.reserve(m.vertices.size() + m.bladeStarts.size() * 5);
+    for (uint32_t base : m.bladeStarts) {
+      if (oak) {
+        // Keep the petiole, the full spine and four irregular points on
+        // each side. Collapse the fine notches onto the neighbouring lobes.
+        for (int i = 0; i < 8; i++)
+          target[base + i] = base + i;
+        for (int side = 0; side < 2; side++) {
+          uint32_t first = base + 8 + 14 * side;
+          for (int j = 0; j < 14; j++)
+            target[first + j] = first + (j < 4 ? 2 : j < 8 ? 5 : j < 12 ? 9 : 12);
+        }
+      } else {
+        // The central needle retains the common socket, tip and triangular
+        // cross section. Broaden its ridge as its neighbours converge.
+        uint32_t center = base + 5, out = m.vertices.size();
+        V3 axis = (m.vertices[center + 1].position.xyz + m.vertices[center + 2].position.xyz) * .5f;
+        for (int i = 0; i < 5; i++) {
+          PineVertex v = m.vertices[center + i];
+          v.material.w += 1; // A collapsed fascicle is already in its final shape.
+          if (i > 0 && i < 4)
+            v.position.xyz = axis + 2.35f * (v.position.xyz - axis);
+          m.vertices.push_back(v);
+          for (int j = 0; j < 3; j++)
+            target[base + 5 * j + i] = out + i;
+        }
+      }
+    }
+    // The low frequency silhouette and wood are shared across tiers.
+    auto &ix = m.indices;
+    ix.reserve(close + support + (close - support) / 2);
+    for (int i = 0; i < support; i++)
+      ix.push_back(ix[i]);
+    for (int i = support; i < close; i += 3) {
+      // The three coincident needles need only one set of faces.
+      if (!oak && ((i - support) / 18) % 3 != 1)
+        continue;
+      uint32_t a = target[ix[i]], b = target[ix[i + 1]], c = target[ix[i + 2]];
+      if (a != b && b != c && c != a)
+        ix.insert(ix.end(), {a, b, c});
+    }
+  }
+};
+
+// Preserve the side of contact as the visitor passes the stem. A change of
+// streaming cell can reorder the batch, so identify active stems by root.
+struct SaplingContact {
+  struct Stem {
+    V2 root, side, bend{}, rate{};
+  };
+  vector<Stem> active;
+  void advance(const Instance *trees, int count, const Walker &p, float dt) {
+    const V2 foot = {p.x, p.z}, velocity = {p.vx, p.vz};
+    float speed = simd_length(velocity);
+    V2 forward = speed > .1f ? velocity / speed : V2{sinf(p.yaw), -cosf(p.yaw)};
+    V2 right = {-forward.y, forward.x};
+    vector<Stem> next;
+    for (int i = 0; i < count; ++i) {
+      V2 root = trees[i].pos.xz, offset = root - foot;
+      if (simd_length_squared(offset) > 100.f)
+        continue;
+      auto it = std::find_if(active.begin(), active.end(),
+                             [&](auto &s) { return simd_distance_squared(s.root, root) < 1.e-8f; });
+      // Riders reach the branches with the front wheel before their body.
+      float ahead = clamp(simd_dot(offset, forward), 0.f, std::min(.85f, speed * .085f));
+      float gap = simd_length(offset - ahead * forward);
+      if (gap >= 1.03f && it == active.end())
+        continue;
+      Stem s = it != active.end() ? *it : Stem{root, simd_dot(offset, right) < 0 ? -right : right};
+      float pressure = 1.f - smooth(.17f, 1.03f, gap);
+      V2 target = s.side * (.48f * pressure);
+      // Critically damped response, fast on contact and slower on release.
+      float omega = simd_length_squared(target) > simd_length_squared(s.bend) ? 39.f : 9.f;
+      V2 error = s.bend - target, impulse = s.rate + omega * error;
+      float decay = expf(-omega * dt);
+      s.bend = target + (error + dt * impulse) * decay;
+      s.rate = (s.rate - dt * omega * impulse) * decay;
+      if (pressure > 0 || simd_length_squared(s.bend) > 1.e-8f)
+        next.push_back(s);
+    }
+    active.swap(next);
+  }
+};

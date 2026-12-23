@@ -100,7 +100,7 @@ float3 windBranch(PineVertex b, float2 root, float h, float4 seed, bool oak, boo
       float3 lateral =
           (.033 * across + pitch * (.019 * sway + .011 * flick) + float3(0, .029 * yaw + .017 * flick, 0)) *
           energy * detail;
-      float fine = 1. - smoothstep(15., 42., d);
+      float fine = 1. - smoothstep(19., 58., d);
       if (fine > 0.) {
         bool terminal = b.bud.y >= 0.h;
         float3 joint = float3(b.bud.xyz);

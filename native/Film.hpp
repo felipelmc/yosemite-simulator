@@ -107,11 +107,15 @@ inline int film(bool contact, NSString *path, const char *logPath = nullptr, boo
         visitor = p;
       }
       if (shot == 3) {
-        p.canopy(e.land, true);
+        p.warp(e.land, 13951.55f, 8868.6f, 215, 20);
         e.time = 12.95;
       }
-      if (shot == 4)
-        p.canopy(e.land, false);
+      if (shot == 4) {
+        // A continuous first-person ride into the pines, using the same
+        // visitor, acceleration and tree collisions as the playable route.
+        p.warp(e.land, 6596, 11909, 80, 14);
+        p.mount();
+      }
       if (shot == 6) {
         e.cinnamon = Bear(true);
         for (int i = 0; i < 214; i++)
@@ -143,19 +147,21 @@ inline int film(bool contact, NSString *path, const char *logPath = nullptr, boo
           p = visitor;
         } else if (motion && shot == 3) {
           // Follow the fork up into the light, then hold on the finer twigs.
-          float rise = smooth(0.f, .67f, u);
-          p.pitch = rad * (34 + 16 * rise);
-          p.zoom = 1.35f + 2.1f * rise;
+          float rise = smooth(.1f, .91f, u);
+          forward = .95f * (1.f - smooth(.58f, .86f, u));
+          p.pitch = rad * (20 + 29 * rise);
+          p.zoom = 1.16f + 2.24f * smooth(.36f, .92f, u);
         } else if (motion && shot == 4) {
-          p.yaw = rad * (203 - 8 * t);
-          p.pitch = rad * (59 + 7 * t);
-          p.zoom = 1.42f + 1.14f * t;
+          forward = 1;
+          p.pitch = rad * (6 + 35 * t);
         } else if (motion && shot == 6) {
           if (j == 64)
             visitor.warp(e.land, e.cinnamon.pos.x - 4.93f, e.cinnamon.pos.y + .82f, 0, 0);
           p = visitor;
         } else if (motion && shot == 7) {
-          pointAt(e.squirrels.focus(e.land, p), 8.5f + 1.8f * t, 8.f);
+          forward = .87f * smooth(.12f, .23f, u) * (1.f - smooth(.33f, .42f, u));
+          float zoom = 8.5f - 6.37f * smooth(.1f, .38f, u) + 5.15f * smooth(.74f, 1.f, u);
+          pointAt(e.squirrels.focus(e.land, p), zoom, 10.f);
         } else if (motion && shot == 8) {
           p.zoom = 1.1f + .28f * t;
           p.yaw = rad * (52 + 6 * t);
@@ -366,7 +372,7 @@ inline int film(bool contact, NSString *path, const char *logPath = nullptr, boo
         if (contact) {
           if (j == 0 || j == frames / 2 || j == frames - 1 ||
               (!motion && sierra && shot == 4 && j % 12 == 0) ||
-              (motion && (shot == 2 || shot == 6 || shot == 5) && j % 60 == 0))
+              (motion && shot >= 2 && shot <= 7 && j % 60 == 0))
             e.capture(
                 [path stringByAppendingPathComponent:[NSString stringWithFormat:@"shot%d-%d.jpg", shot, j]],
                 960, 540);

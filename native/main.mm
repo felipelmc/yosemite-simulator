@@ -2,6 +2,7 @@
 #include "Film.hpp"
 #include "Observation.hpp"
 #include "Extremes.hpp"
+#include "ForestWalk.hpp"
 
 static bool testing = false;
 static NSString *testDir = nil;
@@ -633,6 +634,8 @@ static NSString *testDir = nil;
 
 int main(int argc, char **argv) {
   @autoreleasepool {
+    if (argc == 3 && strcmp(argv[1], "--forest") == 0)
+      return checkForest(argv[2]);
     if (argc == 3 && strcmp(argv[1], "--extremes") == 0)
       return checkExtremes(argv[2]);
     if (argc == 2 && strcmp(argv[1], "--motion") == 0)

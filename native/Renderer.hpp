@@ -116,11 +116,14 @@ struct Engine {
   Texture rays = nil, shade = nil;
   Pipeline horizons;
   LensWater drops;
+  SaplingContact saplings;
+  bool bentSaplings = false;
   double shadowTime = -1;
   double bounceTime = -1;
   Air conditions() const { return Air(land, player, time, weather); }
   void advance(double dt) {
     time += dt;
+    saplings.advance((const Instance *)local[9].buf.contents, local[9].count, player, dt);
     fauna.advance(land, player, dt);
     bear.advance(land, player, dt);
     cinnamon.advance(land, player, dt);
@@ -138,8 +141,23 @@ struct Engine {
   Batch village, bike, steps;
   vector<Stone> outcrops;
   struct Crown {
-    Buffer mesh = nil, indices = nil;
-    int counts[4]{};
+    Buffer mesh = nil, indices = nil, target = nil;
+    int counts[CrownDetail::levels]{}, start[CrownDetail::levels]{};
+    float radius = 0, low = 1, high = 0;
+    // A cylinder includes the outermost shoot, even above or behind
+    // the lens. Account for the maximum gust deflection on each side.
+    bool visible(const Instance &tree, const Frame &f) const {
+      const float h = tree.pos.w, width = .79f + .46f * (tree.info.y - floorf(tree.info.y));
+      const float r = 1.f + h * (width * radius + .083f);
+      const float half = h * (high - low) * .5f + .065f * h;
+      V3 v = tree.pos.xyz + V3{0, h * (high + low) * .5f, 0} - f.eye.xyz;
+      auto outside = [&](V3 axis) {
+        return simd_dot(v, axis) < -r * hypotf(axis.x, axis.z) - half * fabsf(axis.y);
+      };
+      V3 x = f.right.xyz * f.right.w, y = f.up.xyz * f.up.w;
+      return !(outside(f.forward.xyz + x) || outside(f.forward.xyz - x) || outside(f.forward.xyz + y) ||
+               outside(f.forward.xyz - y));
+    }
   };
   std::array<Crown, PineMesh::variants> pines;
   Texture leafAtlas = nil;
@@ -245,6 +263,16 @@ struct Engine {
         atlas.project(pine);
       canopyShelter(pine);
       auto &dst = pines[variant];
+      CrownDetail detail(pine);
+      dst.target = buffer(detail.target);
+      dst.start[CrownDetail::folded] = detail.start;
+      dst.counts[CrownDetail::folded] = pine.indices.size() - detail.start;
+      for (auto &v : pine.vertices) {
+        dst.radius = std::max(dst.radius, simd_length_squared(v.position.xz));
+        dst.low = std::min(dst.low, v.position.y);
+        dst.high = std::max(dst.high, v.position.y);
+      }
+      dst.radius = sqrtf(dst.radius);
       dst.mesh = buffer(pine.vertices);
       dst.indices = buffer(pine.indices);
       for (int i = 0; i < 4; i++)
@@ -618,7 +646,7 @@ struct Engine {
           if (g.wet < .10 && g.path < .1 && g.h < 2430 && cover > .09 && hash(i, j, 620) < .028f &&
               group > .35f && !built(x, z)) {
             float sap = .69f + 1.97f * hash(i, j, 548);
-            v[9].push_back({{x, g.h - .083f, z, sap}, {hash(i, j, 365) * 6.283f, group, tuft, gold}});
+            v[9].push_back({{x, g.h - .083f, z, sap}, {hash(i, j, 365) * 6.283f, 0, tuft, 0}});
           }
           if (g.h < 2090 && g.path < .32f && g.wet < .32f && group > .31) {
             bool fern = group > .56 && hash(i, j, 34) < .32 + .53 * cover && g.wet < .14;
@@ -847,6 +875,7 @@ struct Engine {
     [enc setVertexBuffer:model[0].buf offset:0 atIndex:3];
     [enc setVertexBuffer:forest offset:0 atIndex:1];
     [enc setVertexBuffer:pines[0].mesh offset:0 atIndex:4];
+    [enc setVertexBuffer:pines[0].target offset:0 atIndex:5];
     [enc setFragmentTexture:leafAtlas atIndex:38];
     float sx = sinf(player.yaw), sz = -cosf(player.yaw);
     // Bound the horizontal footprint of all four viewport rays, including
@@ -880,10 +909,10 @@ struct Engine {
               vertexCount:d2 < sq(307) ? 18 : 6
             instanceCount:n];
     }
-    // Bucket by actual distance and variant. Mesh detail is a prefix, so
-    // silhouettes don't change at the boundaries. Reflect and cast the same trees.
+    // Keep a full crown through the morph. Shadow texels cover many
+    // needles, so use the same folded silhouette throughout the light pass.
     if (local[1].count) {
-      vector<Instance> buckets[PineMesh::variants][4];
+      vector<Instance> buckets[PineMesh::variants][CrownDetail::levels];
       auto plants = (const Instance *)local[1].buf.contents;
       for (int i = 0; i < local[1].count; i++) {
         auto &ob = plants[i];
@@ -898,12 +927,15 @@ struct Engine {
               fabsf(simd_dot(fromCenter, f.shadowY.xyz)) > edge)
             continue;
         }
-        if (pass != 2 && nearAxis > 0 &&
-            fabsf(x * sz - z * sx) * nearAxis - (x * sx + z * sz) * lateral >
-                (1.f + (ob.info.y >= 1.f ? .96f : .59f) * ob.pos.w) * hypotf(nearAxis, lateral))
+        int k = PineMesh::variant(ob);
+        if (pass != 2 && !pines[k].visible(ob, f))
           continue;
-        int tier = d2 < sq(19) ? 3 : d2 < sq(34) ? 2 : d2 < sq(72) ? 1 : 0;
-        buckets[PineMesh::variant(ob)][tier].push_back(ob);
+        int tier = d2 < sq(72) ? 1 : 0;
+        if (d2 < sq(64)) {
+          bool bare = k >= 12 || (k >= 8 && weather == 2) || (pass == 2 && d2 >= sq(32));
+          tier = bare ? 2 : (pass != 2 && d2 < sq(32)) ? 3 : CrownDetail::folded;
+        }
+        buckets[k][tier].push_back(ob);
       }
       vector<Instance> list;
       list.reserve(local[1].count);
@@ -919,7 +951,8 @@ struct Engine {
         for (int k = 0; k < PineMesh::variants; k++) {
           auto &shape = pines[k];
           [enc setVertexBuffer:shape.mesh offset:0 atIndex:4];
-          for (int tier = 0; tier < 4; tier++) {
+          [enc setVertexBuffer:shape.target offset:0 atIndex:5];
+          for (int tier = 0; tier < CrownDetail::levels; tier++) {
             int n = buckets[k][tier].size();
             if (!n)
               continue;
@@ -928,7 +961,7 @@ struct Engine {
                             indexCount:shape.counts[tier]
                              indexType:MTLIndexTypeUInt32
                            indexBuffer:shape.indices
-                     indexBufferOffset:0
+                     indexBufferOffset:sizeof(uint32_t) * shape.start[tier]
                          instanceCount:n];
             first += n;
           }
@@ -1039,6 +1072,21 @@ struct Engine {
     }
     if (updateCells)
       scatter();
+    // Pack the lean in the two unused sapling channels. Never modify an
+    // instance buffer that Metal could still be drawing in an earlier frame.
+    auto &batch = local[9];
+    if (batch.count && (!saplings.active.empty() || bentSaplings)) {
+      auto roots = (const Instance *)batch.buf.contents;
+      vector<Instance> posed(roots, roots + batch.count);
+      for (auto &tree : posed) {
+        tree.info.yw = V2{};
+        for (auto &s : saplings.active)
+          if (simd_distance_squared(tree.pos.xz, s.root) < 1.e-8f)
+            tree.info.yw = s.bend;
+      }
+      batch.buf = buffer(posed);
+      bentSaplings = !saplings.active.empty();
+    }
     fauna.mesh(land, player, time);
     size_t deerEnd = fauna.vertices.size();
     bear.append(land, player, time, fauna.vertices);

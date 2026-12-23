@@ -6,6 +6,9 @@
 // before normal smoothing, lighting, or the fur pass can conceal them.
 struct PoseCheck {
   vector<V3> previous;
+  vector<float> area;
+  float minimumArea = 1;
+  long pinched = 0, measured = 0;
   long faces = 0, reversals = 0;
   int poses = 0;
   float speed = 0, drift = 0;
@@ -13,13 +16,26 @@ struct PoseCheck {
     if (mesh.empty() || (!previous.empty() && previous.size() != mesh.size() / 3))
       return false;
     previous.resize(mesh.size() / 3);
+    area.resize(previous.size());
     for (size_t i = 0; i + 2 < mesh.size(); i += 3) {
       if (mesh[i].material.w != 12)
         continue;
       V3 p = mesh[i].pos.xyz;
       V3 n = simd_cross(mesh[i + 1].pos.xyz - p, mesh[i + 2].pos.xyz - p);
-      if (!std::isfinite(simd_length_squared(n)))
+      float size = simd_length(n);
+      if (!std::isfinite(size))
         return false;
+      // Use the first pose as a per-triangle reference, not an absolute
+      // size cutoff for a mixture of coarse and finely modelled regions.
+      auto &reference = area[i / 3];
+      if (!poses)
+        reference = size;
+      else if (reference > 1.e-7f) {
+        float ratio = size / reference;
+        minimumArea = std::min(minimumArea, ratio);
+        pinched += ratio < .10f;
+        measured++;
+      }
       if (poses && simd_dot(n, previous[i / 3]) < 0)
         reversals++;
       previous[i / 3] = n;
@@ -33,7 +49,10 @@ struct PoseCheck {
     printf("%s: %d poses, %.2f m/s peak, %.4f mm stance drift, %ld face reversals in %ld consecutive face "
            "pairs\n",
            name, poses, speed, 1000 * drift, reversals, faces);
-    return faces > 0 && speed > 3.f && drift < .0001f && reversals == 0;
+    printf("  %.2f%% minimum retained area, %ld / %ld under 10%% of initial area\n", 100.f * minimumArea,
+           pinched, measured);
+    return faces > 0 && measured > 0 && minimumArea >= .20f && speed > 3.f && drift < .0001f &&
+           reversals == 0;
   }
 };
 
@@ -96,7 +115,7 @@ inline int checkExtremes(const std::string &dir) {
         herd.drift = std::max(herd.drift, simd_distance(feet[j].point, buck.feet[j].point));
     if (!herd.sample(e.fauna.mesh(e.land, p, e.time)) || (i % 30 == 0 && !joinedSkin(e, nullptr)))
       return 97;
-    if (i == 391 || i == 299) {
+    if (i == 391 || i == 286) {
       auto old = p;
       V2 c = buck.pos;
       float y = e.land.y(c.x, c.y), a = buck.heading;

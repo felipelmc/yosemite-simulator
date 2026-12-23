@@ -492,7 +492,7 @@ constant float2 corners[6] = {{0, 0}, {0, 1}, {1, 0}, {1, 0}, {0, 1}, {1, 1}};
 vertex Out foliageVertex(uint id [[vertex_id]], uint idx [[instance_id]], constant Frame &f [[buffer(0)]],
                          device const Instance *objects [[buffer(1)]],
                          device const Instance *vertices [[buffer(3)]], constant uint &kind [[buffer(2)]],
-                         device const PineVertex *pine [[buffer(4)]]) {
+                         device const PineVertex *pine [[buffer(4)]], device const uint *fold [[buffer(5)]]) {
   Instance ob = objects[idx];
   float3 base = ob.pos.xyz, p = base;
   float4 seed = ob.info;
@@ -682,22 +682,34 @@ vertex Out foliageVertex(uint id [[vertex_id]], uint idx [[instance_id]], consta
     // Deciduous crowns shed their leaves in the snow scene.
     if (oak && f.exposure.z > .5 && material.x >= 0.)
       return {float4(-3., -3., 1., 1.), base, float3(0, 1, 0), float4(0), uv, 1};
-    float fade = 1. - (material.w > 2.5   ? smoothstep(12., 18.9, d)
-                       : material.w > 1.5 ? smoothstep(20., 33., d)
-                       : material.w > .5  ? smoothstep(47., 71., d)
-                                          : smoothstep(91., 141., d));
-    // Retire distant fill only after the fine offshoots are present.
-    if (material.z < 0.) {
-      fade *= smoothstep(16., 29., d);
-      material.z = -material.z;
-    } else if (material.x >= 0. && material.x <= 1.) {
-      // No perforated sprays remain inside the close crown.
-      fade *= smoothstep(10., 18., d);
-    } else if (material.x > 1.) {
-      // Offset the transition per blade. All vertices of a leaf share
-      // the same pigment and bud, including the stem and the rim.
+    float fade = 1. - (material.w > 1.5  ? smoothstep(51., 63.95, d)
+                       : material.w > .5 ? smoothstep(55., 71., d)
+                                         : smoothstep(91., 141., d));
+    if (material.x > 1.) {
+      // Combine each fascicle in rest space and close the fine notches
+      // in oak leaves before changing the index buffer. Wind still
+      // sees the original pivots, with no camera-facing rotation.
+      if (d > 19. && d < 32. && f.params.x != 2. && material.w < 3.5) {
+        PineVertex far = pine[fold[id]];
+        float u = smoothstep(19., 31.9, d);
+        branch.position = mix(branch.position, far.position, u);
+        branch.normal = half4(mix(float4(branch.normal), float4(far.normal), u));
+        float4 pigment = float4(far.material);
+        pigment.w = 3. + fract(pigment.w);
+        material = mix(material, pigment, u);
+        branch.material = half4(material);
+      }
       float phase = fract(material.z * 33.81 + float(branch.bud.w) * 5.19);
-      fade = 1. - smoothstep(11. + 4.3 * phase, 14.5 + 4.3 * phase, d);
+      fade = f.params.x == 2. ? 1. - smoothstep(16. + 5. * phase, 26.9 + 5. * phase, d)
+                              : 1. - smoothstep(41. + 8. * phase, 55.8 + 8. * phase, d);
+    } else if (material.x >= 0.) {
+      // At the shadow map's 5.5 cm texel size, integrate small needles
+      // into the matching sprays sooner than in the colour pass.
+      if (f.params.x == 2.)
+        fade *= material.z < 0. ? smoothstep(22., 39., d) : smoothstep(15., 29., d);
+      else
+        fade *= material.z < 0. ? smoothstep(50., 67., d) : smoothstep(40., 61., d);
+      material.z = abs(material.z);
     }
     if (fade < .001)
       return {float4(-3., -3., 1., 1.), base, float3(0, 1, 0), float4(0), uv, 1};
@@ -750,6 +762,14 @@ vertex Out foliageVertex(uint id [[vertex_id]], uint idx [[instance_id]], consta
       local.xz += lean * local.y * min(1., local.y * 1.9);
       n = normalize(n + float3(lean.x, 0, lean.y) * local.y * .56);
       local.y *= 1. - min(.61, .26 * dot(lean, lean));
+      if (kind == 9 && dot(seed.yw, seed.yw) > 0.) {
+        // Bend the lower stem and carry all the shoots above it together.
+        // Axis and angle come from the same contact in all three passes.
+        float3 rotation = float3(seed.w, 0, -seed.y) * smoothstep(0., .28, local.y);
+        float3 pivot = float3(0, min(.14, .5 * local.y), 0);
+        local = pivot + swing(local - pivot, rotation);
+        n = swing(n, rotation);
+      }
     }
     p += h * local;
   }

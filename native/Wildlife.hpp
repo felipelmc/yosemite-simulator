@@ -24,6 +24,11 @@ struct Wildlife {
     float feeding = 0, feedRate = 0, reach = 0, reachRate = 0;
     float walk = 0, bound = 0, roll = 0, rise = 0, riseRate = 0;
     float turnRate = 0, gazeRate = 0;
+    float acceleration = 0, liftRate = 0, nod = 0, pitch = 0, lean = 0;
+    float earL = 0, earR = 0, trot = 0, react = 0, warn = 0, attend = 0, interest = 0;
+    float route = 0, clearance = 16.f, alarmTime = 0;
+    int glance = 0;
+    V2 patch{}, escape{};
   };
   std::array<Deer, 3> herd{{{{10552.1f, 10925.5f}, .09f, 1.085f},
                             {{10557.3f, 10923.1f}, 2.85f, .97f},
@@ -31,6 +36,7 @@ struct Wildlife {
   vector<DetailVertex> vertices;
   // Rest coordinates are independent of motion and observer distance.
   std::array<vector<V2>, 3> coatUV;
+  std::array<vector<float>, 3> legArea;
   double clock = 0;
   float alarm = 0, climb = 0;
   static constexpr float tau = 6.283185307f;
@@ -102,14 +108,17 @@ struct Wildlife {
     spring(d.feeding, d.feedRate, wanted, wanted < d.feeding ? 9.8f : 5.8f, dt);
     spring(d.reach, d.reachRate, d.feeding, 14.f, dt);
     d.walk = relax(d.walk, smooth(.025f, .41f, d.speed), 12, dt);
-    d.bound = relax(d.bound, smooth(.96f, 4.6f, d.speed), 12, dt);
-
+    // Walk, diagonal trot, then the paired bounds of a fleeing mule
+    // deer. Interpolate the timing as the animal gathers or slows down.
+    d.trot = relax(d.trot, smooth(.76f, 2.04f, d.speed), 9.f, dt);
+    d.bound = relax(d.bound, smooth(2.09f, 4.53f, d.speed), 9.f, dt);
     float speed = d.speed / d.size, run = d.bound;
-    float step = lerp(.89f, 2.21f, run);
-    float cadence = speed / step + fabsf(d.turnRate) * (.61f * d.pivot);
-    float stance = lerp(.63f, .27f, run);
+    float step = lerp(lerp(.865f, 1.39f, d.trot), 2.18f, run);
+    step *= 1.f + .024f * sinf(t * .89f + id * 2.f) + .016f * (id - 1);
+    float cadence = speed / step + .105f * fabsf(d.turnRate) * (1.f - run);
+    float stance = lerp(lerp(.652f, .429f, d.trot), .242f, run);
     d.phase = fmodf(d.phase + dt * cadence, 1.f);
-    float heave = 0, lowest = 1, rock = 0;
+    float heave = 0, rock = 0, foreLift = 0;
     for (int i = 0; i < 4; ++i) {
       Foot &f = d.feet[i];
       bool rear = i & 1;
@@ -122,11 +131,11 @@ struct Wildlife {
       V2 error = (f.point - neutral) / d.size;
       V2 facing = direction(d.heading), across = {-facing.y, facing.x};
       float fore = simd_dot(error, facing), lateral = simd_dot(error, across);
-      // Walking is a four-beat cycle. During a bound the pairs draw
-      // together, with a small stagger between the left and right landings.
       float beat = (side < 0 ? .5f : 0) + (rear ? .25f : 0);
-      float lead = (rear ? .015f : .095f) + side * .014f;
-      float cycle = d.phase + beat + run * remainderf(lead - beat, 1.f);
+      float diagonal = (side < 0) != rear ? .5f : 0;
+      float bound = (rear ? .018f : .146f) + side * (.026f + .009f * sinf(t * .76f + id));
+      float cycle = d.phase + beat + d.trot * remainderf(diagonal - beat, 1.f) +
+                    run * remainderf(bound - diagonal, 1.f);
       cycle -= floorf(cycle);
       bool released = cycle > stance;
       // When turning back on itself a deer can leave a hind hoof
@@ -141,12 +150,17 @@ struct Wildlife {
         f.start = f.point;
         f.startYaw = f.heading;
         f.age = 0;
-        f.duration = clamp((1.f - stance) / std::max(.1f, cadence), .15f, .34f);
+        // A hoof which had to step early during a turn gently recovers
+        // its beat over the next strides, rather than staying out of phase.
+        float adjust = clamp(remainderf(stance - cycle, 1.f), -.12f, .13f);
+        f.duration = clamp((1.f - stance + adjust * d.trot) / std::max(.1f, cadence), .16f, .376f);
+        f.duration *= 1.f + .017f * side * clamp(d.turnRate, -1.f, 1.f);
         if (fabsf(d.turnRate) > 1.f)
           f.duration = lerp(f.duration, .155f, smooth(1.f, 3.9f, fabsf(d.turnRate)));
         if (settle)
           f.duration = .29f;
-        f.amplitude = settle ? .053f : lerp(.087f, .328f, run) * (.94f + .12f * hash(id, i, 788));
+        float height = lerp(lerp(.072f, .139f, d.trot), rear ? .258f : .279f, run);
+        f.amplitude = settle ? .042f : height * (.966f + .068f * hash(id, i, 788));
       }
       f.released = released;
       if (f.raised) {
@@ -170,7 +184,8 @@ struct Wildlife {
         f.point = f.start + (f.target - f.start) * blend;
         f.heading = f.startYaw + turn(f.yaw - f.startYaw) * blend;
         float arc = std::max(0.f, sinf(.5f * tau * u));
-        f.lift = f.amplitude * arc * sqrtf(arc);
+        float fold = 1.f + (rear ? -.10f : .13f) * cosf(u * tau * .5f);
+        f.lift = f.amplitude * arc * sqrtf(arc) * fold;
         // Only steer the foot in mid-air. Keep it on its own side of
         // the body during tight turns and ease into the locked contact.
         float air = smooth(.05f, .78f, arc);
@@ -189,15 +204,58 @@ struct Wildlife {
         }
       }
       heave += f.lift;
-      lowest = std::min(lowest, f.lift);
       rock += f.lift * side;
+      foreLift += rear ? -f.lift : f.lift;
     }
-    // Compression under load and a smooth suspension phase. No vertical
-    // impulse on a change of gait or when an obstacle interrupts a stride.
-    float lift = run * (.76f * lowest + .034f * heave - .032f) + d.walk * .009f * sinf(d.phase * tau * 2);
-    spring(d.rise, d.riseRate, lift, 51.f, dt);
-    d.roll = relax(d.roll, rock * .044f, 15, dt);
+    // Keep the centre of mass moving through the suspension phase.
+    // Filtering the sum of the loads avoids a sharp cusp when the lowest
+    // of four hooves changes. The shoulders settle before the haunches.
+    float airborne = smooth(.083f, .827f, heave);
+    float lift =
+        run * (.169f * airborne - .039f) + d.walk * (1.f - run) * .012f * sinf((d.phase - .17f) * tau * 2);
+    spring(d.rise, d.riseRate, lift, 29.f, dt);
+    d.roll = relax(d.roll, rock * .068f, 16.f, dt);
+    d.pitch = relax(d.pitch, .146f * foreLift + .005f * d.acceleration, 16.f, dt);
+    d.lean = relax(d.lean, .075f * tanhf(d.speed * d.turnRate * .115f), 11.f, dt);
+    spring(d.nod, d.liftRate, d.rise + .38f * d.pitch, 17.f, dt);
     d.posed = true;
+  }
+  // Reassess a short fan of routes before the animal commits its body
+  // to a turn. Cost includes steering momentum as well as the destination.
+  void steer(const Land &land, Deer &d, V2 goal, float dt) {
+    d.route -= dt;
+    if (d.route > 0)
+      return;
+    d.route = d.flee > 0 ? .126f : .274f;
+    float yaw = turn(atan2f(goal.y, goal.x) - d.heading);
+    if (fabsf(yaw) > 2.49f && fabsf(d.turnRate) > .45f)
+      yaw = copysignf(fabsf(yaw), d.turnRate);
+    float anticipate = clamp(d.turnRate * .18f, -.46f, .46f);
+    float horizon = 1.57f + d.speed * (.32f + d.speed * .111f);
+    float best = -10.f, bearing = d.heading;
+    d.clearance = horizon;
+    for (int k = 0; k < 21; k++) {
+      float a = k ? yaw + ((k + 1) / 2) * (k % 2 ? .31f : -.31f) : anticipate;
+      float bend = turn(a);
+      float score = cosf(a - yaw) + .26f * cosf(a - anticipate) + .13f * cosf(a - d.facing + d.heading);
+      if (k && score <= best)
+        continue;
+      V2 v = direction(d.heading + a);
+      float free = horizon;
+      for (float r = .28f; r < horizon; r += .46f)
+        if (!clear(land, d.pos + v * r)) {
+          free = r - .23f;
+          break;
+        }
+      if (!k)
+        d.clearance = free;
+      score -= 3.f * (1.f - free / horizon);
+      if (score > best) {
+        best = score;
+        bearing = d.heading + bend;
+      }
+    }
+    d.facing = bearing;
   }
   void step(const Land &land, const Walker &visitor, int id, float dt) {
     auto &d = herd[id];
@@ -205,99 +263,179 @@ struct Wildlife {
     float distance = simd_length(away);
     float approach = simd_dot(unit(away), V2{visitor.vx, visitor.vz});
     float danger = (visitor.cycling ? 13.5f : 7.1f) + std::max(0.f, approach) * .89f;
-    bool startle = distance < danger;
-    if (startle) {
-      if (d.flee <= 0)
-        d.decision = 0;
-      d.flee = 2.9f + id * .52f;
-    } else
-      d.flee = std::max(0.f, d.flee - dt);
-    float vigilance =
-        d.flee > 0 ? 1.f : 1.f - smooth(danger + 3.f, danger + (id == 0 ? 11.f : 6.f), distance);
-    // A fleeing neighbour makes the rest of the herd look up, even before
-    // they have their own reason to bolt.
+    float time = float(clock);
+    V2 facing = direction(d.heading);
+    V2 toGroup = {}, flow = {}, avoid = {}, signal = {};
+    float followers = 0, warning = 0;
+    // Read where neighbours are going. Keep a personal space around
+    // each animal and let a startled animal warn the others only once.
     for (auto &other : herd)
-      if (&d != &other && other.flee > 0)
-        vigilance = std::max(vigilance, smooth(23.f, 8.f, simd_length(d.pos - other.pos)));
-    d.alert = lerp(d.alert, vigilance, 1 - expf(-dt * (vigilance > d.alert ? 6.7f : 1.2f)));
-    d.decision -= dt;
-    if (d.decision <= 0) {
-      int n = d.sequence++;
-      d.decision = d.flee > 0 ? .23f : 1.9f + 3.7f * hash(id, n, 47);
-      V2 target = d.home - d.pos;
-      float drift = simd_length(target);
-      V2 goal;
-      if (d.flee > 0) {
-        goal = unit(away) + .19f * direction(d.heading) + unit(target) * smooth(60, 82, drift) * 1.8f;
-        d.desiredSpeed = lerp(.98f, 5.7f, smooth(.0f, 1.87f, d.flee));
-      } else {
-        goal = direction(d.heading + (hash(id, n, 13) - .5f) * 1.81f);
-        if (drift > 8)
-          goal += unit(target) * 1.75f;
-        d.desiredSpeed = drift > 8                        ? .91f
-                         : n > 0 && hash(n, id, 8) < .37f ? .39f + .41f * hash(id, n, 12)
-                                                          : 0;
-      }
-      for (auto &other : herd)
-        if (&d != &other) {
-          V2 dif = d.pos - other.pos;
-          goal += unit(dif) * (1 - smooth(1, 4, simd_length(dif))) * 1.9f;
+      if (&other != &d) {
+        V2 delta = other.pos - d.pos;
+        float r = simd_length(delta);
+        V2 motion = direction(other.heading) * other.speed;
+        V2 ahead = delta + (motion - facing * d.speed) * .33f;
+        toGroup += .5f * delta;
+        flow += motion * .5f;
+        avoid -= unit(ahead) * (1.f - smooth(1.48f, 4.1f, simd_length(ahead)));
+        avoid -= unit(delta) * (1.f - smooth(1.52f, 3.25f, r));
+        if (other.warn > 0 && r < 17.f) {
+          warning = std::max(warning, smooth(17.f, 5.f, r));
+          signal += other.escape;
         }
-      // Look ahead along a fan of candidate tracks, preferring the smallest detour.
-      if (d.desiredSpeed > 0) {
-        float yaw = atan2f(goal.y, goal.x);
-        bool found = false;
-        for (int k = 0; k < 19 && !found; k++) {
-          float a = yaw + ((k + 1) / 2) * (k % 2 ? .34f : -.34f);
-          V2 v = direction(a);
-          found = true;
-          for (float r = .4f; r <= 1.4f + d.desiredSpeed * .46f; r += .43f)
-            if (!clear(land, d.pos + v * r)) {
-              found = false;
-              break;
-            }
-          if (found)
-            d.facing = a;
-        }
-        if (!found)
-          d.desiredSpeed = 0;
+        followers += smooth(.45f, 2.f, other.speed);
       }
+    bool direct = distance < danger;
+    bool alarmed = direct || warning > .13f;
+    d.warn = std::max(0.f, d.warn - dt);
+    if (direct)
+      d.warn = .46f;
+    float previous = d.flee;
+    d.flee = std::max(0.f, d.flee - dt);
+    if (alarmed) {
+      if (previous <= 0) {
+        d.react = direct ? .065f + .06f * id : .24f + .083f * id;
+        d.alarmTime = 0;
+        d.decision = 0;
+        d.route = 0;
+      }
+      d.flee = std::max(d.flee, direct ? 3.06f + .26f * id : 2.43f + .21f * id);
+      V2 escape = direct ? unit(away) : unit(signal + unit(away) * .36f);
+      if (previous <= 0)
+        d.escape = escape;
+      else
+        d.escape += (escape - d.escape) * (1.f - expf(-dt * 4.2f));
     }
+    d.react = std::max(0.f, d.react - dt);
+    bool fleeing = d.flee > 0;
+    float vigilance = fleeing ? 1.f : 1.f - smooth(danger + 3.f, danger + (id == 0 ? 11.f : 6.f), distance);
+    d.alert = relax(d.alert, vigilance, vigilance > d.alert ? 7.3f : 1.33f, dt);
+    d.decision -= dt;
+    V2 home = d.home - d.pos;
+    float drift = simd_length(home);
+    float separation = simd_length(toGroup);
+    V2 goal;
+    if (fleeing) {
+      d.alarmTime += dt;
+      d.decision = 0;
+      // The first bounds commit to an escape line. As the threat recedes,
+      // gather alongside the herd rather than brake and spin to face home.
+      float gather = smooth(2.28f, .14f, d.flee);
+      V2 axis = unit(d.escape);
+      V2 flank = {-axis.y, axis.x};
+      float fan = .24f * sinf(id * 2.12f - .56f + d.alarmTime * .41f);
+      goal = axis * (1.f - .79f * gather) + flank * fan + facing * (.38f + .49f * gather) +
+             unit(flow) * (.25f + .15f * followers) +
+             unit(toGroup) * smooth(5.f, 17.f, separation) * (.29f + .62f * gather) +
+             unit(home) * smooth(45.f, 70.f, drift) * 2.4f;
+      float sprint = 5.76f * (.96f + .036f * cosf(d.alarmTime * 1.29f + id) + .021f * (1 - id));
+      d.desiredSpeed = lerp(1.21f, sprint, smooth(.13f, 2.03f, d.flee));
+    } else {
+      // Browse, walk a few paces to a new patch, or drift back together.
+      // A decision lasts several seconds, independent of path avoidance.
+      if (d.decision <= 0) {
+        int n = d.sequence++;
+        bool walking = drift > 10 || separation > 12 || (n && hash(n, id, 77) < .48f);
+        d.decision = walking ? 2.4f + hash(id, n, 47) * 3.16f : 3.18f + hash(id, n, 73) * 4.92f;
+        float wander = d.heading + (hash(id, n, 13) - .5f) * 2.4f;
+        V2 aim = direction(wander) + unit(home) * smooth(5, 14, drift) * 1.81f +
+                 unit(toGroup) * smooth(6, 13, separation) * 1.33f;
+        d.patch = d.pos + unit(aim) * (2.f + hash(id, n, 82) * 4.f);
+        d.desiredSpeed = walking ? .56f + hash(id, n, 12) * .53f : 0.f;
+        d.route = 0;
+      }
+      V2 patch = d.patch - d.pos;
+      goal = unit(patch) + .26f * facing + unit(flow) * smooth(5, 13, separation) * .39f;
+      if (simd_length(patch) < .66f)
+        d.desiredSpeed = 0;
+    }
+    goal += avoid * 1.37f;
+    if (d.desiredSpeed > .02f || d.speed > .1f)
+      steer(land, d, goal, dt);
     float yaw = turn(d.facing - d.heading);
-    float maxTurn = dt * (d.flee > 0 ? lerp(4.15f, 2.5f, d.bound) : 1.34f);
-    float steering = d.flee > 0 ? 1.f : 1.f - smooth(.17, .55, d.alert);
-    float rotation = clamp(yaw, -maxTurn, maxTurn) * steering;
-    d.turnRate = relax(d.turnRate, rotation / std::max(.0001f, dt), 15, dt);
-    rotation = d.turnRate * dt;
-    d.heading += rotation;
-    float target = d.desiredSpeed * (1.f - smooth(.7, 1.67, fabsf(yaw)));
-    target *= steering;
-    d.speed += clamp(target - d.speed, -dt * 9.f, dt * (d.flee > 0 ? 7.2f : 1.24f));
-    // Pick up alternate hooves rather than sliding while turning in place.
-    float turning =
-        smooth(.11f, .95f, fabsf(rotation) / std::max(dt, .001f)) * (1.f - smooth(.08, .61, d.speed));
-    d.pivot = lerp(d.pivot, turning, 1 - expf(-dt * 12.f));
-
-    float travel = d.speed * dt;
-    if (travel > .000001f) {
-      V2 delta = direction(d.heading) * travel + d.residue;
+    float target = d.desiredSpeed * (1.f - (fleeing ? .655f : .46f) * smooth(.27f, 2.49f, fabsf(yaw)));
+    if (!fleeing)
+      target *= 1.f - smooth(.28f, .82f, d.alert);
+    if (d.react > 0)
+      target = 0;
+    // Brake before an obstacle and load the outside legs before a bend.
+    float safe = sqrtf(2.f * 4.6f * std::max(0.f, d.clearance - .24f));
+    target = std::min(target, std::max(.26f, safe));
+    float push = clamp(4.48f * (target - d.speed), -4.95f, fleeing ? 6.36f : 1.26f);
+    d.acceleration = relax(d.acceleration, push, 11.f, dt);
+    d.speed = std::max(0.f, d.speed + dt * d.acceleration);
+    if (d.speed < .007f && target < .007f)
+      d.speed = d.acceleration = 0;
+    float maxTurn = std::min(d.speed * 1.38f, lerp(fleeing ? 2.43f : 1.28f, 1.32f, d.bound));
+    float wanted = clamp(yaw * 3.36f, -maxTurn, maxTurn);
+    d.turnRate += clamp((wanted - d.turnRate) * (1.f - expf(-dt * 9.4f)), -dt * 9.f, dt * 9.f);
+    d.turnRate = clamp(d.turnRate, -maxTurn, maxTurn);
+    float rotation = d.turnRate * dt;
+    d.pivot = relax(d.pivot, smooth(.33f, 1.48f, fabsf(d.turnRate)), 9.f, dt);
+    if (d.speed > 0) {
+      V2 delta = direction(d.heading + .5f * rotation) * (d.speed * dt) + d.residue;
       V2 next = d.pos + delta;
       bool free = clear(land, next);
       for (auto &other : herd)
         if (&d != &other && simd_length_squared(other.pos - next) < 2.25f)
           free = false;
       if (free) {
+        d.heading += rotation;
         d.residue = delta - (next - d.pos);
         d.pos = next;
       } else {
-        d.speed = 0;
-        d.decision = 0;
-        d.residue = V2{};
+        d.route = d.decision = 0;
+        // Last-resort sidestep for a moving neighbour entering the
+        // corridor after the route check. Never move through an obstacle.
+        bool found = false;
+        for (int k = 1; k <= 8 && !found; k++) {
+          float angle = d.heading + (k % 2 ? 1 : -1) * ((k + 1) / 2) * .48f;
+          V2 path = direction(angle);
+          V2 test = d.pos + path * std::max(.08f, d.speed * dt);
+          if (!clear(land, test))
+            continue;
+          bool room = true;
+          for (auto &other : herd)
+            if (&d != &other && simd_length_squared(other.pos - test) < 2.25f)
+              room = false;
+          if (!room)
+            continue;
+          V2 step = path * (dt * std::min(d.speed, .54f)) + d.residue;
+          V2 next = d.pos + step;
+          if (!clear(land, next))
+            continue;
+          d.facing = angle;
+          d.route = .33f;
+          d.speed = std::max(.0f, d.speed - dt * 5.1f);
+          d.acceleration = -5.1f;
+          d.heading += clamp(turn(angle - d.heading), -d.speed * dt, d.speed * dt);
+          d.residue = step - (next - d.pos);
+          d.pos = next;
+          found = true;
+        }
+        if (!found) {
+          d.speed = d.acceleration = d.turnRate = 0;
+          d.residue = {};
+        }
       }
     }
+    // Attend to separate sounds, carry the eyes into a turn before the
+    // chest, and glance back once the first rush has passed.
+    d.attend -= dt;
+    if (d.attend <= 0) {
+      int n = d.glance++;
+      d.attend = 1.16f + 2.96f * hash(n, id, 33);
+      d.interest = (hash(id, n, 83) - .5f) * .94f;
+    }
     float look = clamp(turn(atan2f(-away.y, -away.x) - d.heading), -1.04f, 1.04f);
-    float aim = d.flee > 0 ? clamp(d.turnRate * .118f, -.47f, .47f) : look * d.alert;
-    spring(d.look, d.gazeRate, aim, 9.f, dt);
+    float aim = lerp(d.interest, look, d.alert);
+    if (fleeing) {
+      float check = smooth(1.85f, .97f, d.flee) * smooth(.05f, .47f, d.flee);
+      aim = lerp(clamp(.29f * yaw + .092f * d.turnRate, -.58f, .58f), look, .73f * check);
+    }
+    spring(d.look, d.gazeRate, aim, 8.9f, dt);
+    d.earL = relax(d.earL, clamp(-look, -.73f, .99f) * d.alert + .43f * d.interest, 14.f, dt);
+    d.earR = relax(d.earR, clamp(look, -.73f, .99f) * d.alert - .43f * d.interest, 11.f, dt);
     articulate(d, id, dt);
   }
   void advance(const Land &land, const Walker &visitor, double dt) {
@@ -336,6 +474,7 @@ struct Wildlife {
     V3 rotate(V3 v) const { return forward * v.x + up * v.y + right * v.z; }
     // Local for rendering. The terrain queries continue to use the absolute origin.
     V3 reference{};
+    vector<float> *bindAreas = nullptr;
     V3 world(V3 v) const { return (origin - reference) + rotate(v) * scale; }
     static V3 norm(V3 v) { return v / sqrtf(std::max(1e-14f, simd_length_squared(v))); }
     DetailVertex at(V3 p, V3 n, V3 c, int material) const {
@@ -682,6 +821,65 @@ struct Wildlife {
       }
       surface(barrel, true, false);
     }
+    // In-plane area constraints. A soft band allows the coat to move
+    // over a flexing joint but resists collapse on the inside of a bend.
+    // End rings are fixed to the barrel and coronet. No change to winding,
+    // UV or identity of any follicle, and no pose history to feed back.
+    template <int Rows, int Sides> void preserveArea(HidePoint (&grid)[Rows][Sides], int foot) {
+      if (!bindAreas)
+        return;
+      constexpr int faces = (Rows - 1) * Sides * 2;
+      size_t first = faces * foot;
+      auto &bind = *bindAreas;
+      bool capture = bind.size() < first + faces;
+      if (capture)
+        bind.resize(first + faces);
+      V3 normals[faces];
+      int pass = 0;
+      auto project = [&](V3 &a, V3 &b, V3 &c, int key, float wa, float wb, float wc) {
+        V3 ab = b - a, ac = c - a, n = simd_cross(ab, ac);
+        float area2 = simd_length_squared(n);
+        float &reference = bind[first + key];
+        if (capture) {
+          reference = sqrtf(area2);
+          return;
+        }
+        if (pass == 0) {
+          normals[key] = norm(n);
+          return;
+        }
+        float area = simd_dot(n, normals[key]);
+        // The broad shoulder needs a firmer restraint than the long
+        // narrow strips along the cannon bone and flexor tendons.
+        bool upperLimb = key < 12 * Sides;
+        float lower = (upperLimb ? .81f : .738f) * reference, upper = 1.64f * reference;
+        if (area >= lower && area <= upper)
+          return;
+        n = normals[key];
+        V3 db = simd_cross(ac, n), dc = simd_cross(n, ab), da = -db - dc;
+        float sum =
+            wa * simd_length_squared(da) + wb * simd_length_squared(db) + wc * simd_length_squared(dc);
+        float lambda =
+            (upperLimb ? .701f : .49f) * (clamp(area, lower, upper) - area) / std::max(sum, 1.e-9f);
+        a += da * (wa * lambda);
+        b += db * (wb * lambda);
+        c += dc * (wc * lambda);
+      };
+      for (pass = 0; pass < (capture ? 1 : 5); pass++) {
+        for (int i = 0; i < Rows - 1; i++) {
+          int r = pass & 1 ? Rows - 2 - i : i;
+          if (pass == 4 && r >= 6)
+            continue;
+          float w0 = r > 0, w1 = r + 2 < Rows;
+          for (int k = 0; k < Sides; k++) {
+            int j = pass & 1 ? Sides - k - 1 : k, q = (j + 1) % Sides, base = 2 * (r * Sides + j);
+            auto &a = grid[r][j].p, &b = grid[r][q].p, &c = grid[r + 1][j].p, &d = grid[r + 1][q].p;
+            project(a, b, c, base, w0, w0, w1);
+            project(c, b, d, base + 1, w1, w0, w1);
+          }
+        }
+      }
+    }
     // The hip, stifle, hock and rear fetlock flex in opposition to the
     // shoulder, elbow, carpus and front fetlock. The sole is pinned in stance.
     void limb(const Land &land, const Deer &d, V3 coat, float s, bool rear, float body, Barrel &barrel) {
@@ -713,9 +911,11 @@ struct Wildlife {
       // The stifle stays under the pelvis and the elbow under the
       // scapula. The shoulder blade can still slide along the thorax.
       float neutral = rear ? -.309f : .299f;
-      float reach = rear ? .114f : .084f;
+      float reach = rear ? .094f : .077f;
       elbow.x = neutral + reach * tanhf((elbow.x - neutral) / reach);
       elbow.z = s * (.12f + .026f * tanhf((s * elbow.z - .12f) / .026f));
+      elbow.y += d.pitch * elbow.x * .62f;
+      elbow.z += d.lean * .26f;
       V3 axis = ankle - elbow;
       float len = std::max(.01f, simd_length(axis));
       float slack = sq(rear ? .27f : .214f) - sq(.5f * len);
@@ -786,7 +986,7 @@ struct Wildlife {
           segment.z = 0;
           float l2 = std::max(simd_length_squared(segment), 1.e-9f);
           float travel = simd_dot(depth[k + 1] - depth[k], segment) / l2;
-          V3 correction = segment * .5f * (travel - clamp(travel, -.59f, .59f));
+          V3 correction = segment * .5f * (travel - clamp(travel, -.38f, .38f));
           depth[k] += correction;
           depth[k + 1] -= correction;
         }
@@ -876,7 +1076,7 @@ struct Wildlife {
         V3 bridge = between(border[j], leg[2][j].p, .56f);
         root.p = blend(root.p, bridge, .26f + .34f * bias);
         leg[1][j].p = blend(leg[1][j].p, between(root.p, leg[2][j].p, .5f), .76f);
-        leg[2][j].p = blend(leg[2][j].p, between(root.p, leg[3][j].p, .667f), .31f);
+        leg[2][j].p = blend(leg[2][j].p, between(root.p, leg[3][j].p, .667f), .49f);
         join[j]->p = root.p;
         root.sum *= .45f;
         for (int k = 1; k < upper + sections; k++) {
@@ -884,6 +1084,7 @@ struct Wildlife {
           b.u = a.u - simd_distance(a.p, b.p);
         }
       }
+      preserveArea(leg, (s > 0 ? 2 : 0) + (rear ? 1 : 0));
       surface(leg, false, false);
       for (int j = 0; j < rimSize; j++)
         join[j]->sum = leg[0][j].sum;
@@ -955,14 +1156,16 @@ struct Wildlife {
       // Gaze leads the neck in a turn. The poll and lower jaw lag the
       // shoulder as the animal takes a bite or looks up from a graze.
       float feed = d.feeding, bite = d.reach;
-      float angle = lerp(1.025f, -.849f, feed) - run * .546f + .023f * sinf(time * 2.17f) + gait * .038f;
+      float angle = lerp(1.025f, -.849f, feed) - run * .493f + .023f * sinf(time * 2.17f) + gait * .05f +
+                    .42f * d.pitch + .41f * (d.nod - d.rise) + .032f * d.alert;
       float yaw = d.look + .088f * sinf(time * .99f) + .043f * sinf(time * 1.61f + id) +
                   bite * (.164f * sinf(time * 1.96f + id) + .069f * sinf(time * 3.11f));
       float swivel = yaw * lerp(.53f, .77f, feed);
       V3 neckSide = {-sinf(swivel), 0, cosf(swivel)}, axis = {cosf(swivel), 0, sinf(swivel)};
       V3 side = {-sinf(yaw), 0, cosf(yaw)}, forward = {cosf(yaw), 0, sinf(yaw)};
       V3 vertical = {0, 1, 0};
-      V3 base = {.358f + .018f * feed, .847f + body - .014f * feed, d.roll * .64f};
+      V3 base = {.358f + .018f * feed, .847f + body - .014f * feed + .358f * d.pitch,
+                 d.roll * .64f + d.lean * .694f};
       float pitch = lerp(-.554f, -1.22f, bite) + .032f * cosf(2.93f * time) + .091f * d.alert;
       V3 front = forward * cosf(pitch) + vertical * sinf(pitch);
       V3 up = vertical * cosf(pitch) - forward * sinf(pitch);
@@ -1097,7 +1300,9 @@ struct Wildlife {
         eyelid(.021f, .0125f * blink, .0073f, V3{.034, .015, .007}, 13);
         eyelid(.0235f, .0131f * blink, .0065f, shadow, 13);
         eyelid(.025f, .0137f * blink + .001f, .0066f, soot, 13);
-        eyelid(.028f, .016f * blink + .002f, .0054f, deep * .92f, 12);
+        // The eyelid closes over the cornea. Only the inner margin
+        // follows it all the way, leaving skin to roll over the brow.
+        eyelid(.028f, .010f * blink + .008f, .0054f, deep * .92f, 12);
         eyelid(.034f, .023f, .002f, jaw * .73f, 12);
         eyelid(.044f, .036f, -.009f, jaw * .88f, 12);
         if (close) {
@@ -1122,11 +1327,16 @@ struct Wildlife {
         }
         // Deep cup, rolled rim, narrow base. The ears swivel behind the
         // forward-facing branches and each has its own listening motion.
-        float flick = .39f * sinf(time * 15 + s) * powf(.5f + .5f * sinf(2.43f * time + s), 8.f);
+        float listen = s < 0 ? d.earL : d.earR;
+        float flick = .38f * sinf(time * 17.2f + s) *
+                      powf(.5f + .5f * sinf(1.77f * time + s * 2.46f + .64f * sinf(.74f * time)), 14.f);
+        flick += .16f * listen + .098f * s * d.gazeRate + .38f * (d.rise - d.nod);
+        flick = clamp(flick, -.48f, .48f);
         float spread = (id == 0 ? 1.16f : 1.04f) - (id == 0 ? .19f : .31f) * d.alert + flick * .61f +
                        .095f * sinf(time * 1.43f + s) + .078f * s;
         V3 root = pt(-.043f, .045f, s * .078f);
-        V3 earDirection = norm(up * cosf(spread) + side * (s * sinf(spread)) - front * (.39f + .48f * run));
+        V3 earDirection = norm(up * cosf(spread) + side * (s * sinf(spread)) -
+                               front * (.39f + .47f * run - .19f * listen + .085f * gait));
         V3 rim = norm(simd_cross(earDirection, front + side * (s * (.37f + flick))));
         auto ear = [&](float t) { return root + earDirection * (t * .268f) - front * (t * t * .019f); };
         skin({{root, .026f, .019f, deep},
@@ -1149,11 +1359,11 @@ struct Wildlife {
       float run = d.bound;
       float gait = sinf((d.phase - .313f) * tau) * stride;
       float body = d.rise;
-      float breath = .006f * cosf(t * 2.84f);
+      float breath = .006f * cosf(t * 2.84f) + .004f * run * cosf(2.f * gait + d.phase * tau);
       auto pt = [&](float x, float y) {
         float shoulders = smooth(-.10f, .31f, x);
-        return V3{x + .013f * d.feeding * shoulders, y + body - .015f * d.feeding * shoulders,
-                  d.roll * (shoulders - .34f)};
+        return V3{x + .013f * d.feeding * shoulders, y + body - .015f * d.feeding * shoulders + x * d.pitch,
+                  d.roll * (shoulders - .34f) + d.lean * (y - .15f)};
       };
       V3 deep = coat * .68f, rump = {.504, .44, .33};
       // Rounded croup, pronounced withers and a rib cage that draws up
@@ -1226,10 +1436,12 @@ struct Wildlife {
     }
     // Original common raven: a wedge-shaped tail, a heavy arched bill and
     // separated outer primaries. The wrist lags the shoulder during recovery.
-    void raven(float t, float exertion) {
+    void raven(float t, float exertion, float bank) {
       V3 black = {.007, .009, .012}, blue = {.019, .026, .042}, bill = {.004, .003, .004};
-      float pulse = lerp(smooth(.07f, .76f, sinf(t * .86f - .97f)), 1.f, exertion);
-      float beat = t * 19.7f + .49f * sinf(t * 2.17f);
+      // Bursts of flapping separated by glides, modulated by the climb.
+      float burst = sinf(.86f * t - .97f + .76f * sinf(.58f * t)) + .25f * sinf(2.13f * t);
+      float pulse = lerp(smooth(.04f, .76f, burst), 1.f, exertion);
+      float beat = t * 19.7f + .49f * sinf(t * 2.17f) + .8f * sinf(.73f * t);
       float sweep = beat + .17f * cosf(beat);
       float tuck = pulse * smooth(-.45, .92, cosf(sweep));
       float arm = .094f + .76f * pulse * sinf(sweep);
@@ -1259,7 +1471,7 @@ struct Wildlife {
         V3 root = {-.119f, .004f, f * .048f};
         V3 tip = {-.39f + .089f * powf(fabsf(f), 1.21f),
                   .014f + .018f * tuck + .011f * f * f + .013f * sinf(t * 2.27f) +
-                      .024f * f * sinf(t * 1.47f),
+                      .014f * f * sinf(t * 1.47f) - .056f * f * bank,
                   spread * f};
         V3 mid = between(root, tip, .69f) - V3{0, .002f, 0};
         V3 shade = blend(black, blue, hash(i, 9));
@@ -1271,7 +1483,12 @@ struct Wildlife {
       }
       for (float side : {-1.f, 1.f}) {
         bead({.218f, .046f - keel, .041f * side}, {.008f, .007f, .006f}, {.003, .002, .002}, 13);
-        auto span = [&](float a) { return V3{0, sinf(a), side * cosf(a)}; };
+        // The inside wing carries a shorter arc as the bird rolls.
+        float trim = side * bank * (.11f + .13f * (1.f - pulse));
+        auto span = [&](float a) {
+          a = a * (1.f - side * bank * .18f) - trim;
+          return V3{0, sinf(a), side * cosf(a)};
+        };
         V3 shoulder = {.042f, .021f, side * .04f};
         V3 elbow = shoulder + .141f * span(arm) - V3{.025f + .027f * tuck, .009f, 0};
         V3 wrist = elbow + (.191f - .024f * tuck) * span(arm) + V3{.066f, .016f, 0};
@@ -1330,9 +1547,11 @@ struct Wildlife {
     phase += thermal * .131f + .37f * rise;
     V2 ahead = {sinf(valley.angle * rad), -cosf(valley.angle * rad)};
     V2 across = {-ahead.y, ahead.x};
-    float depth = 34.f + thermal * 1.4f + rise * 3.54f + (16.f - 1.5f * rise) * cosf(phase);
+    float lobe = 1.65f * sinf(.63f * time + .87f * bird) + .68f * sinf(phase * 2.21f);
+    float depth = 34.f + thermal * 1.4f + rise * 3.54f + (16.f - 1.5f * rise + lobe) * cosf(phase);
     float width =
-        (16.f - 2.f * bird + thermal * .72f - 2.3f * rise - 1.4f * smooth(20, 25, depth)) * sinf(phase);
+        (16.f - 2.f * bird + thermal * .72f - 2.3f * rise - .54f * lobe - 1.4f * smooth(20, 25, depth)) *
+        sinf(phase);
     V2 p = V2{valley.x, valley.z} + ahead * depth + across * width;
     float h = land.y(valley.x, valley.z) + 13.f + 3.5f * bird + 1.9f * sinf(1.61f * phase) + 1.24f * thermal +
               7.8f * rise;
@@ -1344,11 +1563,16 @@ struct Wildlife {
       return vertices;
     for (int bird = 0; bird < 2; bird++) {
       V3 p = flight(land, bird, time, climb);
-      float change = .09f * .84f * (alarm - climb);
-      V3 tangent = Skin::norm(flight(land, bird, time + .09, climb + change) -
-                              flight(land, bird, time - .09, climb - change));
-      float bank = .31f + .071f * cosf(time * .91f + bird) + change * 2.7f;
+      // Resolve acceleration along the span from the actual flight path.
+      // A wide stencil keeps sub-millimetre world rounding out of the bank.
+      constexpr float dt = .31f;
+      float change = dt * .84f * (alarm - climb);
+      V3 next = flight(land, bird, time + dt, climb + change);
+      V3 prev = flight(land, bird, time - dt, climb - change);
+      V3 tangent = Skin::norm(next - prev);
       V3 right = Skin::norm(simd_cross(tangent, V3{0, 1, 0}));
+      V3 accel = ((next - p) + (prev - p)) / (dt * dt);
+      float bank = clamp(atan2f(simd_dot(accel, right), 9.81f + accel.y), -.67f, .67f);
       V3 up = simd_cross(right, tangent);
       Skin birdSkin = {vertices,
                        p,
@@ -1358,7 +1582,7 @@ struct Wildlife {
                        bird ? .93f : 1.f,
                        true};
       birdSkin.reference = player.eye();
-      birdSkin.raven(float(time) + bird * 3.13f, smooth(.03, .51, alarm - climb));
+      birdSkin.raven(float(time) + bird * 3.13f, smooth(.03, .51, alarm - climb), bank);
     }
     for (int i = 0; i < 3; i++) {
       auto &d = herd[i];
@@ -1372,6 +1596,7 @@ struct Wildlife {
       // owns the silhouette, so there are no camera-dependent CPU tufts.
       Skin skin = {vertices, {p.x, h, p.y}, forward, simd_cross(right, forward), right, d.size, true};
       skin.reference = player.eye();
+      skin.bindAreas = &legArea[i];
       size_t first = vertices.size();
       auto &uv = coatUV[i];
       if (uv.empty()) {

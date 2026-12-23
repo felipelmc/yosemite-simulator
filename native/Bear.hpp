@@ -73,52 +73,112 @@ struct Bear {
     };
     return vacant(timber) && vacant(land.solid);
   }
-  void plan(const Land &land, V2 away) {
+  // Each bout has a purpose and its own bearing. Steering and footfall
+  // prediction follow that bearing, without pinning the body to a path.
+  float yawRate = 0, acceleration = 0, bearing = 0, routeTime = 0, pause = 0;
+  float forage = 0, scent = 0, glance = 0, attentionTime = 0, listen = 0;
+  float roll = 0, pitch = 0, rise = 0, headRise = 0, planAge = 0;
+  bool escaping = false;
+
+  void plan(const Land &, V2 away) {
     int k = choice++;
+    float random = hash(k, site, 137), another = hash(site, k, 53);
     float drift = simd_length(home - pos);
     V2 toward = Wildlife::unit(home - pos);
-    V2 dir = Wildlife::direction(heading);
-    bool startled = flee > 0;
-    float random = hash(k, site, 137);
-    decision = startled ? .29f : 3.7f + 2.83f * random;
-    if (startled) {
-      // Head away from the observer, but allow a bank-parallel escape
-      // when the direct route leads into the creek.
-      dir = away + dir * .23f + toward * smooth(41.f, 57.f, drift) * 1.57f;
-      desired = lerp(1.15f, 4.36f, smooth(.06f, 2.f, flee));
+    V2 forward = Wildlife::direction(heading);
+    // Once clear, continue on the last safe bearing for a few strides
+    // before slowing to investigate a new patch or checking behind.
+    if (flee > 0) {
+      decision = .43f + .23f * random;
+      V2 goal = away + forward * .26f + toward * (1.43f * smooth(35.f, 54.f, drift));
+      bearing = atan2f(goal.y, goal.x);
+      desired = lerp(1.17f, 4.08f, smooth(.5f, 2.9f, flee));
+      scent = 0;
+      escaping = true;
     } else {
-      dir = Wildlife::direction(heading + (hash(site, k, 70) - .5f) * 2.37f);
-      dir += toward * (1.97f * smooth(3.f, 8.f, drift));
-      desired = drift > 8 ? .79f : (k > 0 && k % 3 != 2 ? .31f + .24f * random : 0);
-      if (drift > 6 && simd_dot(toward, away) < -.28f && alert > .16f)
-        desired = 0;
-    }
-    if (desired <= 0)
-      return;
-    float goal = atan2f(dir.y, dir.x);
-    for (int n = 0; n <= 22; ++n) {
-      float a = goal + ((n + 1) / 2) * (n % 2 ? .286f : -.286f);
-      V2 v = Wildlife::direction(a);
-      if ((startled || alert > .1f) && simd_dot(v, away) < -.08f)
-        continue;
-      bool free = true;
-      for (float r = .34f; r <= 1.44f + .53f * desired; r += .34f) {
-        if (!clear(land, pos + v * r)) {
-          free = false;
-          break;
-        }
+      bool stop = escaping || (k == 0 && !cinnamon) || (desired > .15f && random < .42f);
+      scent = stop ? .98f : (another > .61f ? .54f : .17f);
+      decision = stop ? 1.64f + 1.86f * another : 4.64f + 3.35f * another;
+      desired = stop ? 0.f : (.58f + .44f * random) * (1 - .41f * scent);
+      float delta = (random - .5f) * 2.24f;
+      if (k == 0 && cinnamon) { // Trace the open shoreline before turning inland.
+        delta = -1.63f;
+        desired = .65f;
+        decision = 7.2f;
+        scent = .89f;
       }
-      if (free) {
-        course = a;
-        return;
-      }
+      V2 goal = Wildlife::direction(heading + delta) + toward * (1.58f * smooth(5.f, 13.f, drift)) +
+                away * (1.51f * alert);
+      bearing = stop ? heading : atan2f(goal.y, goal.x);
+      escaping = false;
     }
-    desired = 0;
-    decision = .47f;
+    routeTime = 0;
+    planAge = 0;
   }
+  // Choose a clear arc, not just a clear ray from the current position.
+  // This takes the turning radius and the distance needed to stop into
+  // account, including at the edge of the home range.
+  void steer(const Land &land, float direction) {
+    float best = -1e6f, selected = direction;
+    float look = 1.12f + .42f * speed + .112f * speed * speed;
+    float distance = 0;
+    for (int i = 0; i <= 20; ++i) {
+      float goal = direction + ((i + 1) / 2) * (i % 2 ? .282f : -.282f);
+      float delta = Wildlife::turn(goal - heading);
+      float reach = 0;
+      V2 p = pos;
+      float turnRadius = .36f + .19f * speed + .079f * speed * speed;
+      for (float r = .21f; r <= look + .21f; r += .21f) {
+        float a = heading + clamp(delta, -r / turnRadius, r / turnRadius);
+        p += Wildlife::direction(a) * .21f;
+        if (!clear(land, p))
+          break;
+        reach = r;
+      }
+      float score = 4.3f * std::min(1.f, reach / look) + 1.7f * cosf(goal - direction) + .62f * cosf(delta) +
+                    .36f * cosf(goal - course);
+      if (score > best) {
+        best = score;
+        distance = reach;
+        selected = goal;
+      }
+      if (i == 0 && reach >= look && fabsf(delta) < .83f)
+        break;
+    }
+    course = selected;
+    clearance = distance;
+    routeTime = .135f;
+  }
+  float clearance = 5, sidestep = 0, blocked = 0;
+  // A short lateral step frees the forequarters in a blind corner.
+  // Search behind the shoulders as well, never pulling the standing
+  // paws across the ground to turn around a tree or river bank.
+  bool makeRoom(const Land &land) {
+    float best = -1e6f, aim = heading;
+    for (int j = 0; j < 12; j++) {
+      float angle = heading + (j + 1) * tau / 12;
+      V2 dir = Wildlife::direction(angle);
+      if (!clear(land, pos + .04f * dir) || !clear(land, pos + .15f * dir) || !clear(land, pos + .33f * dir))
+        continue;
+      float score = cosf(angle - bearing) + .78f * cosf(angle - course) - .49f * cosf(angle - heading);
+      if (clear(land, pos + dir))
+        score += .62f;
+      if (score > best) {
+        best = score;
+        aim = angle;
+      }
+    }
+    if (best < -10)
+      return false;
+    course = aim;
+    clearance = .64f;
+    routeTime = sidestep = 1.02f;
+    return true;
+  }
+  float travelHeading() const { return sidestep > 0 ? course : heading; }
   float strideLength() const {
-    float walk = lerp(.72f, 1.17f, smooth(.32f, 1.24f, speed));
-    return lerp(walk, 1.94f, smooth(1.1f, 4.2f, speed));
+    float walk = lerp(.596f, .976f, smooth(.29f, 1.30f, speed));
+    return lerp(walk, 1.79f, smooth(1.18f, 3.79f, speed));
   }
   // Positions in the horizontal plane use the animal's home as a fixed
   // reference. This preserves sub-millimetre precision in a 20 km valley.
@@ -152,11 +212,12 @@ struct Bear {
   void trackPaws(float dt, float omega, float wanted) {
     const bool moving = speed > .01f || fabsf(omega) > .052f;
     gaitSpeed = lerp(gaitSpeed, speed, 1.f - expf(-dt * 9.4f));
-    float run = smooth(1.07f, 4.05f, gaitSpeed);
+    float run = smooth(1.2f, 3.37f, gaitSpeed);
     // Shorten the stride before increasing the lift. During a tight
     // pivot, tracking the angular error also releases the inside paw.
     float translation = speed / (strideLength() * scale);
-    float cadence = clamp(hypotf(translation, omega * .66f), .69f, 2.67f);
+    // Short recovery steps prevent the paw staying behind a retreating hip.
+    float cadence = clamp(hypotf(translation, omega * .66f), sidestep > 0 ? 1.18f : .52f, 2.72f);
     float change = moving ? cadence * dt : 0;
 
     phase = fmodf(phase + change, 1.f);
@@ -180,14 +241,18 @@ struct Bear {
       float strideTime = 1.f / cadence;
       bool due = moving && ((!walking && i == 0) || since < change + 1.e-6f);
       V2 limb = offset(i, heading);
-      V2 velocity = Wildlife::direction(heading) * speed + V2{-limb.y, limb.x} * (omega * scale);
+      V2 velocity = Wildlife::direction(travelHeading()) * speed + V2{-limb.y, limb.x} * (omega * scale);
       bool late = simd_dot(foot.place - neutral, velocity) < 0;
-      bool extended = late && (distance > lerp(.206f, .252f, run) || angleError > .502f);
+      bool extended = late && (distance > lerp(.29f, .329f, run) || angleError > .365f);
       bool settle = !moving && airborne == 0 && (distance > .115f || angleError > .35f);
-      float duration = clamp(lerp(.362f, .677f, run) * strideTime, .193f, .41f);
+      // A safety step in a tight corner can throw one leg out of
+      // phase. Feed the phase error back over subsequent swings rather
+      // than postponing a necessary landing or snapping an anchor.
+      float correction = run * .109f * tanhf(remainderf(since - .5f * change, 1.f) * 5.6f);
+      float duration = clamp((lerp(.366f, .685f, run) - correction) * strideTime, .217f, .438f);
       bool ready = foot.age > strideTime * lerp(.23f, .149f, run);
       if (!foot.swinging() && (ready || extended) && (due || extended || settle) &&
-          (airborne < (run > .38f ? 4 : 2) || distance > .262f || angleError > .59f)) {
+          (airborne < (run > .38f ? 4 : 2) || distance > .319f || angleError > .52f)) {
         foot.from = foot.place;
         foot.startAngle = foot.angle;
         foot.progress = 0;
@@ -203,15 +268,17 @@ struct Bear {
         if (u < .74f) {
           float remaining = foot.duration * (1 - u);
           float lead = .5f * std::max(.04f, strideTime - foot.duration);
-          float turn = clamp(Wildlife::turn(course - heading), -fabsf(omega) * (remaining + lead),
-                             fabsf(omega) * (remaining + lead));
+          float turn = clamp(omega * (remaining + lead), -.29f, .29f);
+          if (turn * Wildlife::turn(course - heading) > 0)
+            turn = copysignf(std::min(fabsf(turn), fabsf(Wildlife::turn(course - heading))), turn);
           if (!moving)
             turn = 0;
           float yaw = heading + turn;
           float next =
-              speed + clamp(wanted - speed, -7.5f * remaining, (flee > 0 ? 4.83f : .76f) * remaining);
-          float reach = .5f * (speed + next) * remaining + std::min(.247f * scale, next * lead);
-          V2 aim = pos - home + Wildlife::direction(heading + turn * .44f) * reach + offset(i, yaw) * scale;
+              speed + clamp(wanted - speed, -5.3f * remaining, (flee > 0 ? 4.28f : 1.16f) * remaining);
+          float reach = .5f * (speed + next) * remaining + std::min(.269f * scale, next * lead);
+          V2 aim = pos - home + Wildlife::direction(sidestep > 0 ? course : heading + turn * .44f) * reach +
+                   offset(i, yaw) * scale;
           float blend = u == 0 ? 1.f : (1.f - expf(-dt * 31.f)) * smooth(.74f, .4f, u);
           foot.goal += (aim - foot.goal) * blend;
           foot.endAngle += Wildlife::turn(yaw - foot.endAngle) * blend;
@@ -227,14 +294,16 @@ struct Bear {
         float t = std::min(half / ramp, 1.f);
         float travel = (ramp * t * t * t * (1.f - .5f * t) + std::max(0.f, half - ramp)) / (1.f - ramp);
         float blend = u < .5f ? travel : 1.f - travel;
-        float arc = sq(sinf(tau * .5f * u));
+        // A forepaw folds earlier; the hind heel lingers on push-off.
+        float timing = u + (hind(i) ? -.10f : .081f) * u * (1 - u);
+        float arc = sq(sinf(tau * .5f * timing));
         float size = smooth(.025f, .49f, simd_length(foot.goal - foot.from) / scale);
         float flex = arc * size;
         foot.angle = foot.startAngle + Wildlife::turn(foot.endAngle - foot.startAngle) * blend;
         V2 side = {-sinf(foot.angle), cosf(foot.angle)};
         foot.place = foot.from + (foot.goal - foot.from) * blend + side * (s * .036f * flex * scale);
-        foot.height = (.035f + size * .052f + run * .045f) * arc;
-        foot.roll = flex * lerp(-.425f, .162f, smooth(.24f, .81f, u));
+        foot.height = (.021f + size * (hind(i) ? .049f : .062f) + run * .047f) * arc;
+        foot.roll = flex * lerp(hind(i) ? -.38f : -.49f, .151f, smooth(.24f, .79f, u));
         if (!foot.swinging()) {
           foot.place = foot.goal;
           foot.angle = foot.endAngle;
@@ -256,55 +325,134 @@ struct Bear {
   }
 
   void step(const Land &land, const Walker &visitor, float dt) {
-    if (!grounded)
+    if (!grounded) {
       plant();
+      bearing = course;
+    }
     V2 away = pos - V2{visitor.x, visitor.z};
     float distance = simd_length(away);
     away = Wildlife::unit(away);
     float closing = std::max(0.f, simd_dot(away, V2{visitor.vx, visitor.vz}));
     float trigger = (visitor.cycling ? 20.6f : 12.9f) + closing * .91f;
     if (distance < trigger) {
-      if (flee <= 0)
+      if (flee <= 0) {
         decision = 0;
+        pause = lerp(.062f, .29f, smooth(1.f, trigger, distance));
+        listen = .72f;
+      }
       flee = 4.3f;
     } else
       flee = std::max(0.f, flee - dt);
     float attention = flee > 0 ? 1.f : 1.f - smooth(trigger + .42f, trigger + 9.4f, distance);
-    alert = lerp(alert, attention, 1.f - expf(-dt * (attention > alert ? 5.7f : 1.08f)));
+    auto follow = [&](float &v, float target, float frequency) {
+      v = lerp(v, target, 1 - expf(-frequency * dt));
+    };
+    follow(alert, attention, attention > alert ? 5.7f : 1.08f);
     decision -= dt;
-    if (decision <= 0)
+    routeTime -= dt;
+    planAge += dt;
+    sidestep = std::max(0.f, sidestep - dt);
+    pause = std::max(0.f, pause - dt);
+    listen = std::max(0.f, listen - dt);
+    if (decision <= 0 || (escaping && flee == 0))
       plan(land, away);
-    float yaw = Wildlife::turn(course - heading);
-    float rate = flee > 0 ? lerp(3.1f, 1.62f, smooth(.94, 4.16, speed)) : .75f;
-    float hold = flee > 0 ? 1.f : 1.f - smooth(.18f, .55f, alert);
-    float rotation = clamp(yaw, -dt * rate, dt * rate) * hold;
-    heading += rotation;
-    float target = hold * desired * (1.f - smooth(.38f, 1.21f, fabsf(yaw)));
-    if ((flee > 0 || distance < trigger + 3) && simd_dot(Wildlife::direction(heading), away) < -.09f)
-      target = 0;
-    speed += clamp(target - speed, -dt * 7.5f, dt * (flee > 0 ? 4.83f : .76f));
-    float turning =
-        smooth(.14f, .7f, fabsf(rotation) / std::max(.0001f, dt)) * (1.f - smooth(.16, .69, speed));
-    pivot = lerp(pivot, turning, 1.f - expf(-dt * 9.f));
-    float travel = speed * dt;
 
-    if (travel > .000001f) {
-      V2 delta = Wildlife::direction(heading) * travel + residue;
+    // An unhurried animal sweeps the ground rather than maintaining a
+    // fixed compass course. The head starts the turn before the shoulders.
+    float t = float(clock) + (cinnamon ? .47f : 2.7f);
+    float wander = .151f * sinf(t * 1.07f) + .093f * sinf(.58f * t + .61f);
+    float direction = bearing + (flee > 0 ? .16f : 1.f) * wander;
+    if (sidestep <= 0 && routeTime <= 0 && (desired > 0 || speed > .01f))
+      steer(land, direction);
+    if (sidestep <= 0 && blocked > .81f)
+      makeRoom(land);
+    float yaw = Wildlife::turn(course - heading);
+    float pace = desired * (flee > 0 ? 1.f + .027f * sinf(3.49f * t)
+                                     : .97f + .092f * sinf(2.31f * t) + .071f * cosf(1.18f * t));
+    if (flee <= 0)
+      pace *= 1.f - .43f * smooth(.29f, .82f, alert);
+    if (pause > 0)
+      pace = 0;
+    if (sidestep > 0)
+      pace = .193f;
+    float turning = smooth(.22f, 1.8f, fabsf(yaw));
+    float target = lerp(pace, std::min(pace, flee > 0 ? .55f : .32f), turning);
+    float brake = flee > 0 ? 5.3f : 2.12f;
+    target = std::min(target, sqrtf(2 * brake * std::max(0.f, clearance - .23f)));
+    float accelerationLimit = flee > 0 ? 4.28f : 1.16f;
+    float wanted = clamp((target - speed) * (flee > 0 ? 4.67f : 3.32f), -brake, accelerationLimit);
+    follow(acceleration, wanted, flee > 0 ? 12.1f : 7.6f);
+    float before = speed;
+    speed = clamp(speed + acceleration * dt, 0.f, 4.25f);
+    float turnLimit = (flee > 0 ? lerp(1.97f, 1.08f, smooth(.6f, 3.9f, speed)) : 1.09f);
+    if (sidestep > 0)
+      turnLimit = .89f;
+    float steering = clamp(yaw * 3.25f, -turnLimit, turnLimit);
+    // Translate through the turn. A stationary bear turns only its head.
+    steering *= smooth(.045f, .32f, speed);
+    follow(yawRate, steering, 7.1f);
+    float rotation = dt * yawRate * smooth(.036f, .15f, speed);
+    float travel = .5f * (speed + before) * dt;
+    V2 start = pos;
+    if (travel > 1.e-6f) {
+      V2 delta = Wildlife::direction(sidestep > 0 ? course : heading + .5f * rotation) * travel + residue;
       V2 next = pos + delta;
       if (clear(land, next)) {
-        // Accumulate the rounding residual: coordinates are large enough
-        // that a slow sniffing shuffle can be below a float ULP per frame.
         residue = delta - (next - pos);
         pos = next;
-
+        heading += rotation;
+        clearance = std::max(0.f, clearance - travel);
       } else {
-        speed = decision = 0;
-        residue = {};
+        sidestep = 0;
+        routeTime = decision = 0;
+        speed = std::max(0.f, speed - brake * dt);
+        rotation = 0;
       }
     }
-    trackPaws(dt, rotation / std::max(dt, .00001f), target);
-    float look = clamp(Wildlife::turn(atan2f(-away.y, -away.x) - heading), -.91f, .91f);
-    turnHead = lerp(turnHead, flee > 0 ? 0 : look * alert, 1.f - expf(-dt * 3.78f));
+    if (desired > 0 && simd_length(pos - start) < .025f * dt)
+      blocked += dt;
+    else
+      blocked = 0;
+    follow(pivot, turning * smooth(.06f, .52f, speed), 7.f);
+    trackPaws(dt, rotation / std::max(.00001f, dt), target);
+
+    // Fore/hind load differences set the pitch, lateral transfer and
+    // acceleration move the shoulder mass. Head motion lags the withers.
+    float run = smooth(1.18f, 3.8f, gaitSpeed);
+    float moving = smooth(.06f, .62f, gaitSpeed);
+    float beat = phase * tau;
+    float fore = paws[0].pressure + paws[2].pressure;
+    float aft = paws[1].pressure + paws[3].pressure;
+    float imbalance = paws[2].pressure - paws[0].pressure + paws[1].pressure - paws[3].pressure;
+    follow(roll, .017f * imbalance + .011f * sinf(beat) * moving + .006f * yawRate * speed, 10.f);
+    follow(pitch, .019f * (aft - fore) + .006f * acceleration + .067f * run * sinf(beat + .55f), 16.5f);
+    float vertical = lerp(.015f * sinf(2 * beat - .5f),
+                          .017f + .026f * cosf(2 * beat + .87f) + .022f * sinf(beat - .18f), run) *
+                     moving;
+    follow(rise, vertical + .019f * support - .016f * forage, 21.f);
+    follow(headRise, rise + .42f * pitch, 9.8f);
+
+    float visitorYaw = Wildlife::turn(atan2f(-away.y, -away.x) - heading);
+    attentionTime -= dt;
+    if (attentionTime <= 0) {
+      float r = hash(int(clock * 13.f), choice, site + 23);
+      attentionTime = .87f + 1.53f * r;
+      glance = (hash(choice, int(clock * 11.f), site + 71) - .5f) * .61f;
+    }
+    float look = glance * (1 - run) + .34f * clamp(yaw, -.98f, .98f) + .12f * yawRate;
+    if (flee <= 0)
+      look = lerp(look, clamp(visitorYaw, -.67f, .67f), smooth(.09f, .94f, alert));
+    if (listen > .46f)
+      look = clamp(visitorYaw, -.45f, .45f);
+    follow(turnHead, clamp(look, -.57f, .57f), 5.22f);
+    float sweep = .5f + .5f * sinf(1.24f * t + .64f * sinf(2.17f * t));
+    float search = scent * (.64f + .36f * smooth(.12f, .75f, sweep));
+    if (scent > .72f)
+      search = std::max(search, scent * smooth(.4f, 1.14f, planAge) * smooth(3.78f, 2.55f, planAge));
+    // A turn interrupts the scent sweep. Bring the nose level while
+    // negotiating the bend, then lower it once the forefeet have settled.
+    search *= 1 - .76f * smooth(.18f, .92f, fabsf(yawRate));
+    follow(forage, search * (1 - smooth(.26f, .89f, alert)) * (1 - run), flee > 0 ? 6.7f : 3.42f);
   }
   void advance(const Land &land, const Walker &player, double dt) {
     if (dt <= 0 || player.range(site) > 490)
@@ -407,8 +555,8 @@ struct Bear {
       hock.y = wrist.y + clamp(hock.y - wrist.y, .107f, .146f);
       // A planted paw can cross the torso midline in a pivot. Absorb
       // that twist below the hock instead of folding the upper limb.
-      hock.z = hip.z + .095f * tanhf(6.f * (wrist.z - hip.z));
-      hock.x = lerp(hock.x, hip.x, .26f);
+      hock.z = hip.z + .046f * tanhf(6.1f * (wrist.z - hip.z));
+      hock.x = lerp(hock.x, hip.x, .36f);
 
       limbs[i] = {hip,         joint, hock, wrist, heel, forward, soleUp, lateral, tanhf(offset * 3.5f),
                   paw.pressure};
@@ -441,8 +589,13 @@ struct Bear {
       // between left and right so one blade cannot lift the whole spine.
       float meanReach = .5f * (limbs[0].reach + limbs[2].reach);
       float meanLoad = .5f * (limbs[0].pressure + limbs[2].pressure);
-      float reach = .026f * sinf(tau * bear.phase + .35f) * effort;
-      auto p = [&](float x, float y) { return V3{x, y + body + reach * x, rock * x * 2.06f}; };
+      float reach = bear.pitch;
+      auto p = [&](float x, float y) {
+        float flex = .039f * effort * sinf(tau * bear.phase - .46f);
+        float arch = .014f * effort * cosf(tau * bear.phase + .13f);
+        return V3{x * (1 + flex), y + body + reach * x + arch * smooth(.55f, .02f, fabsf(x)),
+                  rock * x * 1.72f};
+      };
       auto h = [&](float x, float y) { return skull + front * x + up * y; };
       V3 shoulder = p(.33f, .635f - .023f * feed);
       V3 nape = h(-.115f, .003f);
@@ -881,22 +1034,24 @@ struct Bear {
     }
     void head(const Land &land, const Bear &bear, float t, float locomotion, float run, float body,
               float rock) {
-      float bout = .82f * t - .53f + .33f * sinf(t * .43f);
-      float feed = smooth(-.18f, .72f, sinf(bout) + .16f) * (1.f - smooth(.25f, .95f, bear.alert)) *
-                   (1.f - .69f * locomotion) * (1.f - run);
+      float feed = bear.forage;
       float breath = sinf(13.8f * t + .77f * sinf(t * 1.61f));
       float sample = .5f + .5f * cosf(3.97f * t + .84f * sinf(t * .81f));
-      float sniff = .011f * sinf(t * 2.17f) + .008f * breath * sample;
-      float yaw = .79f * bear.turnHead + .118f * sinf(t * 1.21f) +
-                  feed * (.194f * cosf(1.74f * t) + .039f * sinf(5.46f * t));
+      float sniff = .008f * sinf(t * 2.17f) + .009f * breath * sample * (feed + .09f);
+      float yaw = .91f * bear.turnHead + .046f * sinf(1.7f * t) +
+                  feed * (.142f * cosf(1.82f * t) + .031f * sinf(5.46f * t));
+      float beat = tau * bear.phase;
+      float nod = locomotion * (.049f * sinf(beat * 2 - 1.36f) * (1 - run) + .074f * sinf(beat - .83f) * run);
       V3 line = {cosf(yaw), 0, sinf(yaw)}, side = {-sinf(yaw), 0, cosf(yaw)}, vertical = {0, 1, 0};
-      float angle = lerp(.076f, -.914f, feed) + .112f * bear.alert + .037f * sinf(t * 2.1f) - .29f * run;
-      V3 base = {.346f, .694f + body, rock};
+      float angle =
+          lerp(.036f, -.914f, feed) + .14f * bear.alert + .027f * sinf(t * 2.1f) - .413f * run + nod;
+      V3 base = {.346f, .694f + bear.headRise, rock * .72f};
       V3 skull = base + .394f * (line * cosf(angle) + vertical * sinf(angle));
       // Protract the muzzle as the head dips. Otherwise the neck can
       // fold into the near shoulder while sniffing on a side slope.
       skull += line * (feed * (.139f + .022f * sample + .003f * breath));
-      float pitch = lerp(-.292f, -.93f, feed) + .176f * bear.alert + sniff + .025f * sinf(t * 1.16f);
+      float pitch = lerp(-.329f, -.93f, feed) + .148f * bear.alert - .057f * run + sniff +
+                    .027f * sinf(t * 1.16f) - .36f * nod;
       V3 front = line * cosf(pitch) + vertical * sinf(pitch);
       V3 up = vertical * cosf(pitch) - line * sinf(pitch);
       V3 nose = skull + front * .349f - up * .036f;
@@ -982,13 +1137,18 @@ struct Bear {
           auto *row = eyeV[layer % 2], *prev = eyeV[1 - layer % 2];
           for (int j = 0; j < nseg; j++) {
             V2 q = Wildlife::direction(j * tau / nseg);
-            float u = q.x * x, v = q.y * height * (1.f - .39f * q.x * q.x);
+            // Interpolate from arc spacing on the open eye to even
+            // spacing along the lash line as the lids close. This keeps
+            // the skin near the canthi from bunching up during a blink.
+            float closed = (1 - blink) * (layer < 6 ? 1.f : layer == 6 ? .66f : 0.f);
+            float u = x * lerp(q.x, asinf(q.x) * (4.f / tau), closed);
+            float v = q.y * height * (1.f - .39f * q.x * q.x);
             V3 normal = norm(outward + horizontal * (u * 36.f) + axis * (v * 46.f));
             V3 pigment = tint;
             if (layer >= 2 && layer <= 5)
               pigment *= 1.f - .61f * q.y;
             row[j] = at(eye(u, v, z), normal, pigment, mat);
-            row[j].pos.w = u;
+            row[j].pos.w = q.x * x;
             row[j].normal.w = 2.06f + q.y * x * .76f * (1.f - .39f * q.x * q.x);
           }
           if (layer)
@@ -1005,7 +1165,7 @@ struct Bear {
         lid(.017f, .0119f * blink, .0076f, V3{.032, .013, .004}, 13);
         lid(.02f, .0125f * blink, .006f, dark, 13);
         lid(.022f, .0138f * blink, .007f, lips, 12);
-        lid(.025f, .015f * blink + .0018f, .0063f, under * .53f, 12);
+        lid(.025f, .0104f * blink + .0064f, .0063f, under * .53f, 12);
         lid(.032f, .023f, .002f, coat * .81f, 12);
         lid(.042f, .034f, -.013f, coat, 12);
         // A rounded, open concha faces forward and slightly outward. Fold
@@ -1054,15 +1214,10 @@ struct Bear {
       }
     }
     void draw(const Land &land, const Bear &bear, float t) {
-      float stride = smooth(.008f, .31f, bear.gaitSpeed);
-      float run = smooth(1.1f, 4.2f, bear.gaitSpeed);
-      float tPhase = tau * bear.phase;
-      float rock =
-          (.017f * sinf(tPhase + .39f) * stride + .043f * bear.sway + .008f * bear.pivot * sinf(tPhase)) *
-          (1.f - .71f * run);
-      float body =
-          lerp(.013f * sinf(tPhase * 2.f - .48f), .044f + .053f * cosf(tPhase + .47f), run) * stride +
-          .032f * bear.support;
+      float stride = smooth(.075f, .51f, bear.gaitSpeed);
+      float run = smooth(1.18f, 3.8f, bear.gaitSpeed);
+      float rock = bear.roll;
+      float body = bear.rise;
       for (int i = 0; i < 4; i++)
         leg(land, bear, i, body, rock);
       head(land, bear, t, stride, run, body, rock);
