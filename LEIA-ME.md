@@ -122,3 +122,5 @@ npm run dev
 - `npm test` gera a edição portátil e testa a navegação no Chrome com a rede desativada.
 
 O aplicativo usa recursos locais. Apenas os links externos de referência precisam de conexão.
+
+[Como avaliar o realismo da floresta e das quedas](REALISMO.md)

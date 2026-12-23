@@ -87,3 +87,5 @@ For the TypeScript and Three.js edition, use Node.js 24 and `npm ci`, then `npm 
 This is an independent project. The National Park Service provided park references and field recordings. Additional assets come from the USGS, Wikimedia Commons, Mapzen and [Poly Haven](https://polyhaven.com/license). The demo includes adapted photography by Nitesh Aggerwal, Steffen Schmitz, Quentin Dr and Thomas Wolf (www.foto-tw.de), and wind recorded by Robert EA Harvey. The video edit is available under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 
 See the [full asset credits and licenses](public/fontes.txt), [photo metadata](public/images/credits.json) and [software notices](public/licenses) for individual terms, original sources and adaptations.
+
+[Notas de realismo, referências e testes em português](REALISMO.md)
