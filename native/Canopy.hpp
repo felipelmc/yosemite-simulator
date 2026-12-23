@@ -16,7 +16,7 @@ inline void canopyShelter(PineMesh &tree) {
     return simd_clamp(v, V3{1, 1, 1}, V3{side - 2, side - 2, side - 2});
   };
   // Splat and sample through the same trilinear footprint. Adjacent shoots
-  // share the light field even when their texture charts are separate.
+  // share the light field even on opposite sides of a branch.
   auto visit = [&](V3 p, auto op) {
     int x = int(p.x), y = int(p.y), z = int(p.z);
     float a = p.x - x, b = p.y - y, c = p.z - z;
@@ -30,13 +30,13 @@ inline void canopyShelter(PineMesh &tree) {
   };
   for (size_t i = 0; i + 2 < tree.indices.size(); i += 3) {
     auto &v = tree.vertices[tree.indices[i]];
-    if (v.material.z < 0)
+    if (v.material.x >= 0 && v.material.x <= 1)
       continue; // Far-field stand-ins are absent near the tree.
     V3 a = cell(v.position.xyz), b = cell(tree.vertices[tree.indices[i + 1]].position.xyz),
        c = cell(tree.vertices[tree.indices[i + 2]].position.xyz);
-    // Axial view of wood accounts for both sides of a tube. Perforated
-    // sprays contribute only a fraction of their enclosing surface.
-    float coverage = v.material.x < 0 ? .48f : v.material.x > 1 ? .75f : tree.prototype >= 8 ? .32f : .21f;
+    // Count one side of a tube (wood or needles), both sides of an
+    // open leaf share one surface. Allow skylight through the blade.
+    float coverage = v.material.x < 0 ? .48f : tree.prototype >= 8 ? .97f : .49f;
     V3 area = simd_cross(b - a, c - a);
     float weight = .5f * coverage * (.56f * simd_length(area) + .44f * fabsf(area.y));
     V3 center = (a + b + c) / 3;

@@ -119,17 +119,20 @@ float3 windBranch(PineVertex b, float2 root, float h, float4 seed, bool oak, boo
           float localPhase = dot(offset, float3(5.1, 3.7, 7.1)) * h;
           float ripple = sin(t * 10.7 + seedling + localPhase + flick * .63);
           float flutter = sin(t * 14.2 + localPhase * .73 + angle);
-          if (oak && b.material.x > .75h) {
-            // Hold the stem of each individual leaf fixed while its blade cups.
-            float free = saturate((.995 - float(b.material.y)) * 4.167);
-            arm += n * (free * .0024 * ripple * fine * energy);
-            n = swing(n, pitch * (.15 * flutter * fine * energy));
-          } else {
-            // Concentrate flex near the outer needles. Keep the woody axis
-            // of each small spray seated on its branch during strong gusts.
-            float edge = oak ? abs(float(b.material.x) - .25) * 4. : .78;
-            tip += edge * ((.010 * ripple + .007 * flutter) * stream + .007 * flutter * pitch);
-          }
+          float edge = oak ? abs(float(b.material.x) - .25) * 4. : .78;
+          tip += edge * ((.010 * ripple + .007 * flutter) * stream + .007 * flutter * pitch);
+        } else if (b.material.x > 1.h) {
+          // Siblings share the bend of their twig. A phase stored in the
+          // pigment separates individual blades. Zero displacement at the
+          // base keeps every petiole and needle attached to its own joint.
+          float a = seedling + 26.3 * float(b.material.z);
+          float pulse = sin(t * (9.2 + 1.7 * seed.z) + a + .58 * flick);
+          float curl = sin(t * 13.4 + 1.53 * a + .48 * pulse);
+          float v = saturate(float(b.material.y));
+          float u = float(b.material.x) - 2.5;
+          float bend = (.76 * pulse + .56 * curl * u) * v * energy * fine;
+          arm += (oak ? .0027 : .00058) * v * bend * (across + float3(0, .68, 0));
+          n = swing(n, pitch * (bend * (oak ? .215 : .058)));
         }
         tip *= energy * fine;
         arm += swing(offset, tip) - offset;

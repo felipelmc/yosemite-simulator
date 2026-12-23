@@ -902,7 +902,7 @@ struct Engine {
             fabsf(x * sz - z * sx) * nearAxis - (x * sx + z * sz) * lateral >
                 (1.f + (ob.info.y >= 1.f ? .96f : .59f) * ob.pos.w) * hypotf(nearAxis, lateral))
           continue;
-        int tier = d2 < sq(14) ? 3 : d2 < sq(34) ? 2 : d2 < sq(72) ? 1 : 0;
+        int tier = d2 < sq(19) ? 3 : d2 < sq(34) ? 2 : d2 < sq(72) ? 1 : 0;
         buckets[PineMesh::variant(ob)][tier].push_back(ob);
       }
       vector<Instance> list;

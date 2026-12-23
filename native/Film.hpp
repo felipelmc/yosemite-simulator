@@ -94,24 +94,29 @@ inline int film(bool contact, NSString *path, const char *logPath = nullptr, boo
       p.warp(e.land, 15689, 9473, 90, -5);
       p.mount();
     }
+    // During the two tracking shots, the simulation follows the visitor
+    // independently of the camera. An animal never chases its own lens.
+    Walker visitor;
+    float elevation = 0;
     // Let the normal simulation settle before a take, without posing animals.
     if (motion) {
       if (shot == 2) {
-        p.warp(e.land, 10551, 10948, 0, 0);
-        for (int i = 0; i < 329; i++)
+        e.fauna = Wildlife();
+        for (int i = 0; i < 84; i++)
           e.advance(1. / fps);
-        p.warp(e.land, 10540, 10942, 0, 0);
+        visitor = p;
       }
       if (shot == 3) {
-        p.warp(e.land, 13946.3f, 8876.1f, 215, 34);
+        p.canopy(e.land, true);
         e.time = 12.95;
       }
       if (shot == 4)
-        p.warp(e.land, 6631, 11898, 205, 58);
+        p.canopy(e.land, false);
       if (shot == 6) {
-        p.warp(e.land, 7888.8f, 11762.9f, 90, 0);
-        for (int i = 0; i < 332; i++)
+        e.cinnamon = Bear(true);
+        for (int i = 0; i < 214; i++)
           e.advance(1. / fps);
+        visitor = p;
       }
     }
     if (!sierra && shot == 7)
@@ -131,20 +136,24 @@ inline int film(bool contact, NSString *path, const char *logPath = nullptr, boo
           p.focusAt(simd_length(v));
         };
         if (motion && shot == 2) {
-          auto &buck = e.fauna.herd[0];
-          V2 q = buck.pos + Wildlife::direction(buck.heading) * .13f;
-          pointAt(V3{q.x, e.land.y(q.x, q.y) + .92f, q.y}, 9.f, 6.f);
+          if (j == 36)
+            visitor.mount();
+          if (j == 166)
+            visitor.warp(e.land, 10556, 10969, 344, 3);
+          p = visitor;
         } else if (motion && shot == 3) {
           // Follow the fork up into the light, then hold on the finer twigs.
           float rise = smooth(0.f, .67f, u);
           p.pitch = rad * (34 + 16 * rise);
           p.zoom = 1.35f + 2.1f * rise;
         } else if (motion && shot == 4) {
-          p.yaw = rad * (204 + 5 * t);
-          p.pitch = rad * (62 + 9 * t);
-          p.zoom = 1.57f + 1.32f * t;
+          p.yaw = rad * (203 - 8 * t);
+          p.pitch = rad * (59 + 7 * t);
+          p.zoom = 1.42f + 1.14f * t;
         } else if (motion && shot == 6) {
-          pointAt(e.cinnamon.focus(e.land) - V3{0, .024f, 0}, 12.22f, 5.f);
+          if (j == 64)
+            visitor.warp(e.land, e.cinnamon.pos.x - 4.93f, e.cinnamon.pos.y + .82f, 0, 0);
+          p = visitor;
         } else if (motion && shot == 7) {
           pointAt(e.squirrels.focus(e.land, p), 8.5f + 1.8f * t, 8.f);
         } else if (motion && shot == 8) {
@@ -326,9 +335,28 @@ inline int film(bool contact, NSString *path, const char *logPath = nullptr, boo
             p.zoom = 1 + .32 * t;
             break;
           }
-        e.scatter();
-        p.move(e.land, 1.f / fps, forward, 0, false);
-        e.advance(1. / fps);
+        if (motion && (shot == 2 || shot == 6)) {
+          e.advance(1. / fps);
+          bool meadow = shot == 2;
+          V2 q = meadow ? e.fauna.herd[0].pos : e.cinnamon.pos;
+          float ground = e.land.y(q.x, q.y);
+          elevation = j == 0 ? ground : lerp(elevation, ground, .092f);
+          float angle = meadow ? .15f - .36f * t : 1.21f + .34f * t;
+          V2 camera = q + Wildlife::direction(angle) * 8.25f;
+          p.warp(e.land, camera.x, camera.y, 0, 0);
+          p.y = elevation - (meadow ? .36f : .24f);
+          V2 ahead = q + Wildlife::direction(meadow ? -1.83f : -.17f) * (meadow ? .18f : .19f);
+          V3 v = V3{ahead.x, elevation + (meadow ? .98f : .63f), ahead.y} - p.eye();
+          p.yaw = atan2f(v.x, -v.z);
+          p.pitch = atan2f(v.y, hypotf(v.x, v.z));
+          p.zoom = meadow ? 3.66f : 4.54f;
+          p.focusAt(simd_length(v));
+          e.scatter();
+        } else {
+          e.scatter();
+          p.move(e.land, 1.f / fps, forward, 0, false);
+          e.advance(1. / fps);
+        }
         if (logPath) {
           auto air = e.conditions();
           float pan = sinf(atan2f(air.pool.x - p.x, p.z - air.pool.z) - p.yaw);

@@ -118,7 +118,7 @@ struct Bear {
   }
   float strideLength() const {
     float walk = lerp(.72f, 1.17f, smooth(.32f, 1.24f, speed));
-    return lerp(walk, 2.19f, smooth(1.1f, 4.2f, speed));
+    return lerp(walk, 1.94f, smooth(1.1f, 4.2f, speed));
   }
   // Positions in the horizontal plane use the animal's home as a fixed
   // reference. This preserves sub-millimetre precision in a 20 km valley.
@@ -153,8 +153,10 @@ struct Bear {
     const bool moving = speed > .01f || fabsf(omega) > .052f;
     gaitSpeed = lerp(gaitSpeed, speed, 1.f - expf(-dt * 9.4f));
     float run = smooth(1.07f, 4.05f, gaitSpeed);
+    // Shorten the stride before increasing the lift. During a tight
+    // pivot, tracking the angular error also releases the inside paw.
     float translation = speed / (strideLength() * scale);
-    float cadence = clamp(hypotf(translation, omega * .66f), .66f, 2.47f);
+    float cadence = clamp(hypotf(translation, omega * .66f), .69f, 2.67f);
     float change = moving ? cadence * dt : 0;
 
     phase = fmodf(phase + change, 1.f);
@@ -180,12 +182,12 @@ struct Bear {
       V2 limb = offset(i, heading);
       V2 velocity = Wildlife::direction(heading) * speed + V2{-limb.y, limb.x} * (omega * scale);
       bool late = simd_dot(foot.place - neutral, velocity) < 0;
-      bool extended = late && (distance > lerp(.253f, .336f, run) || angleError > .765f);
+      bool extended = late && (distance > lerp(.206f, .252f, run) || angleError > .502f);
       bool settle = !moving && airborne == 0 && (distance > .115f || angleError > .35f);
-      float duration = clamp(lerp(.362f, .637f, run) * strideTime, .193f, .41f);
+      float duration = clamp(lerp(.362f, .677f, run) * strideTime, .193f, .41f);
       bool ready = foot.age > strideTime * lerp(.23f, .149f, run);
       if (!foot.swinging() && (ready || extended) && (due || extended || settle) &&
-          (airborne < (run > .38f ? 4 : 2) || distance > .349f)) {
+          (airborne < (run > .38f ? 4 : 2) || distance > .262f || angleError > .59f)) {
         foot.from = foot.place;
         foot.startAngle = foot.angle;
         foot.progress = 0;
@@ -208,7 +210,7 @@ struct Bear {
           float yaw = heading + turn;
           float next =
               speed + clamp(wanted - speed, -7.5f * remaining, (flee > 0 ? 4.83f : .76f) * remaining);
-          float reach = .5f * (speed + next) * remaining + std::min(.32f * scale, next * lead);
+          float reach = .5f * (speed + next) * remaining + std::min(.247f * scale, next * lead);
           V2 aim = pos - home + Wildlife::direction(heading + turn * .44f) * reach + offset(i, yaw) * scale;
           float blend = u == 0 ? 1.f : (1.f - expf(-dt * 31.f)) * smooth(.74f, .4f, u);
           foot.goal += (aim - foot.goal) * blend;
@@ -216,20 +218,23 @@ struct Bear {
         }
         foot.progress = std::min(1.f, u + dt / foot.duration);
         u = foot.progress;
-        // Quintic easing gives zero velocity and acceleration at both
-        // endpoints. Lift and plantar flexion also fade to zero at contact.
-        float blend = u * u * u * (10.f + u * (-15.f + 6.f * u));
-        // At a gallop the foot leaves the ground earlier and travels
-        // further. Flatten the velocity peak without changing contact speed.
-        blend += run * (u - blend) * sq(4.f * u * (1.f - u)) * .75f;
+        // Integrate a smooth ramp to a steady swing speed and decelerate
+        // symmetrically. The foot can travel further at a gallop without a
+        // spike in speed halfway through the swing. Velocity and acceleration
+        // both vanish at either contact.
+        float ramp = lerp(.33f, .20f, run);
+        float half = std::min(u, 1.f - u);
+        float t = std::min(half / ramp, 1.f);
+        float travel = (ramp * t * t * t * (1.f - .5f * t) + std::max(0.f, half - ramp)) / (1.f - ramp);
+        float blend = u < .5f ? travel : 1.f - travel;
         float arc = sq(sinf(tau * .5f * u));
         float size = smooth(.025f, .49f, simd_length(foot.goal - foot.from) / scale);
         float flex = arc * size;
         foot.angle = foot.startAngle + Wildlife::turn(foot.endAngle - foot.startAngle) * blend;
         V2 side = {-sinf(foot.angle), cosf(foot.angle)};
         foot.place = foot.from + (foot.goal - foot.from) * blend + side * (s * .036f * flex * scale);
-        foot.height = (.042f + size * .061f + run * .081f) * arc;
-        foot.roll = flex * lerp(-.51f, .19f, smooth(.24f, .81f, u));
+        foot.height = (.035f + size * .052f + run * .045f) * arc;
+        foot.roll = flex * lerp(-.425f, .162f, smooth(.24f, .81f, u));
         if (!foot.swinging()) {
           foot.place = foot.goal;
           foot.angle = foot.endAngle;
@@ -396,6 +401,15 @@ struct Bear {
       V3 joint = hip + bone * (projection / span) + axis * (rear ? bend : -bend);
       V3 hock = between(joint, wrist, .553f) + axis * (rear ? -.068f - .161f * lift : .026f + .234f * lift);
       V3 shade = coat * .79f;
+      // Retain room at the carpus under compression. A bent joint
+      // should move to the trailing or leading side instead of pinching
+      // the skin to zero width against a planted sole on an incline.
+      hock.y = wrist.y + clamp(hock.y - wrist.y, .107f, .146f);
+      // A planted paw can cross the torso midline in a pivot. Absorb
+      // that twist below the hock instead of folding the upper limb.
+      hock.z = hip.z + .095f * tanhf(6.f * (wrist.z - hip.z));
+      hock.x = lerp(hock.x, hip.x, .26f);
+
       limbs[i] = {hip,         joint, hock, wrist, heel, forward, soleUp, lateral, tanhf(offset * 3.5f),
                   paw.pressure};
       V3 sole = {.008, .006, .004};
@@ -489,7 +503,7 @@ struct Bear {
                mid(a.width, r.width, c.width, d.width), .5f * (r.colour + c.colour)};
         }
 
-        float w = smooth(10.f, 15.5f, u);
+        float w = smooth(9.75f, 16.f, u);
         V3 vertical = norm(between({0, 1, 0}, up, w));
         V3 across = norm(between({0, 0, 1}, side, w));
         float turn = rock * .29f * r.p.x;
@@ -567,16 +581,109 @@ struct Bear {
         }
       }
 
+      // Round the four openings before constructing the limbs.
+      // Keep a clear throat at the inner edge even when a hind paw is
+      // gathering under the body. A shared point and normal are used at
+      // every station along the join.
+      LimbSurface surfaces[4];
+      for (int k = 0; k < 4; k++) {
+        float sign = sideOf(k);
+        const auto &limb = limbs[k];
+        for (int j = 0; j < 28; j++) {
+          auto [a, b] = rim(k, j);
+          V2 q = Wildlife::direction(j * tau / 28.f);
+          float t = smooth(.98f, -.82f, q.y);
+          V3 &v = points[a][b];
+          float floor = limb.hock.y + .122f;
+          float low = std::max(.332f + body, floor);
+          float high = .713f + body;
+          V3 ring = {(hind(k) ? -.407f : .298f) + q.x * (hind(k) ? .217f : .185f),
+                     lerp(low, high, .5f + .5f * q.y), sign * (.185f + .150f * q.y)};
+          ring.x += .063f * limb.reach * (.51f + .49f * t);
+          ring.y += .022f * q.x * q.x;
+          if (!hind(k))
+            ring.x -= .038f * feed * smooth(0, .85f, q.x);
+          v = between(v, ring, .68f + .31f * t);
+        }
+      }
+      for (int i = 4; i <= 24; i++) {
+        if (i > 12 && i < 16)
+          continue;
+        V3 mid = .5f * (points[i][14] + points[i][16]);
+        mid.y += .009f;
+        points[i][15] = mid;
+      }
+      for (int k = 0; k < 4; k++)
+        shapeLimb(k, points, paint, surfaces[k]);
+      // Relax the whole junction, following the actual triangle diagonals.
+      // Mirrored legs use the other diagonal. Stop above the wrist so no
+      // smoothing can displace the anchored sole on uneven ground.
+      for (int pass = 0; pass < 14; ++pass) {
+        for (int k = 0; k < 4; k++) {
+          auto &shape = surfaces[k].shape;
+          int diagonalOffset = k < 2 ? 1 : 27;
+          V3 temp[28];
+          for (int j = 0; j < 28; j++) {
+            auto [a, b] = rim(k, j);
+            int left = hind(k) ? 4 : 16;
+            int x = a + (a == left + 8) - (a == left);
+            int z = b + (b == 14 || b == 22) - (b == 8 || b == 16);
+            V3 outside = points[x][z];
+            if (x != a && z != b)
+              outside = .5f * (points[a][z] + points[x][b]);
+            V3 around = shape[0][(j + 1) % 28] + shape[0][(j + 27) % 28];
+            temp[j] = .32f * shape[0][j] + .13f * around + .16f * shape[1][j] + .23f * outside +
+                      .03f * shape[1][(j + diagonalOffset) % 28];
+          }
+          for (int j = 0; j < 28; j++) {
+            auto [a, b] = rim(k, j);
+            points[a][b] = shape[0][j] = temp[j];
+          }
+          for (int i = 1; i < 6; i++) {
+            for (int j = 0; j < 28; j++) {
+              V3 around = shape[i][(j + 1) % 28] + shape[i][(j + 27) % 28];
+              V3 diagonal =
+                  shape[i + 1][(j + diagonalOffset) % 28] + shape[i - 1][(j + 28 - diagonalOffset) % 28];
+              temp[j] = .36f * shape[i][j] + .07f * around + .156f * (shape[i + 1][j] + shape[i - 1][j]) +
+                        .094f * diagonal;
+            }
+            for (int j = 0; j < 28; j++)
+              shape[i][j] = temp[j];
+          }
+        }
+        // Distribute the bend up the neck and into the underbelly.
+        V3 temp[30];
+        for (int i = 1; i < 33; i++) {
+          for (int j = 0; j < 30; j++) {
+            bool shoulder = (i >= 4 && i <= 12) || (i >= 16 && i <= 24);
+            bool patch = shoulder && ((j >= 8 && j <= 14) || (j >= 16 && j <= 22));
+            temp[j] = points[i][j];
+            if (patch)
+              continue;
+            float strength = i >= 25 ? .89f : smooth(5, 12, std::min(j, 30 - j)) * .80f;
+            V3 around = points[i][(j + 1) % 30] + points[i][(j + 29) % 30];
+            temp[j] = between(temp[j],
+                              .40f * temp[j] + .115f * around + .185f * (points[i + 1][j] + points[i - 1][j]),
+                              strength);
+          }
+          for (int j = 0; j < 30; j++)
+            points[i][j] = temp[j];
+        }
+      }
+      for (int i = 0; i < count; i++)
+        for (int j = 0; j < sides; j++) {
+          V3 along = points[std::min(count - 1, i + 1)][j] - points[std::max(i - 1, 0)][j];
+          V3 around = points[i][(j + 1) % sides] - points[i][(j + sides - 1) % sides];
+          normals[i][j] = norm(simd_cross(around, along));
+        }
+      for (int k = 0; k < 4; k++)
+        seamNormals(k, points, normals, surfaces[k]);
       DetailVertex rows[2][31];
       for (int i = 0; i < count; i++) {
         auto *now = rows[i % 2], *prev = rows[1 - i % 2];
         float radius = lerp(.247f, .083f, smooth(11.f, 23.f, float(i) / sub));
         for (int j = 0; j < sides; j++) {
-          V3 along = points[std::min(count - 1, i + 1)][j] - points[std::max(i - 1, 0)][j];
-          V3 around = points[i][(j + 1) % sides] - points[i][(j + sides - 1) % sides];
-          V3 n = norm(simd_cross(around, along));
-          normals[i][j] = n;
-          now[j] = at(points[i][j], n, paint[i][j], 12);
+          now[j] = at(points[i][j], normals[i][j], paint[i][j], 12);
           now[j].pos.w = i % sub ? .5f * (arc[i / sub] + arc[i / sub + 1]) : arc[i / sub];
           now[j].normal.w = .02f + radius * tau * j / sides;
         }
@@ -606,35 +713,40 @@ struct Bear {
         }
       }
       for (int k = 0; k < 4; ++k)
-        attach(k, points, paint, normals);
+        attach(k, surfaces[k]);
     }
     // One sheet of skin from the rib cage or pelvis to the toe pads.
     // The rectangular boundary runs around the flank, brisket and belly.
     // A circular section further down lets the kneecap and elbow slide
     // under the coat without opening a seam when the stride lengthens.
-    void attach(int id, const V3 (*points)[30], const V3 (*paint)[30], const V3 (*normals)[30]) {
-      constexpr int n = 28, rows = 19;
-      V3 shape[rows][n], tint[rows][n], rootNormal[n];
+    struct LimbSurface {
+      V3 shape[19][28], tint[19][28], rootNormal[28];
+    };
+    static std::pair<int, int> rim(int id, int j) {
+      int a = (hind(id) ? 12 : 24) - std::clamp(j - 3, 0, 8) + std::clamp(j - 17, 0, 8);
+      int b = 8 + std::max(0, 3 - j) + std::clamp(j - 11, 0, 6) - std::max(0, j - 25);
+      return {a, sideOf(id) < 0 ? 30 - b : b};
+    }
+    void shapeLimb(int id, const V3 (*points)[30], const V3 (*paint)[30], LimbSurface &surface) {
+      constexpr int n = 28;
+      auto &[shape, tint, rootNormal] = surface;
       bool rear = hind(id);
       float sign = sideOf(id);
       auto &leg = limbs[id];
       V3 down = leg.wrist - leg.joint;
-      V3 radial = norm(V3{std::max(.134f, -down.y), .71f * down.x, 0});
+      V3 radial = norm(V3{1, .52f * down.x, 0});
       V3 across = {0, 0, sign};
       float load = leg.pressure;
       float flex = 1.f - load;
       float length = rear ? .185f : .153f;
       float excursion = clamp(leg.hock.x - leg.hip.x, -.31f, .31f);
-      float arc = clamp(leg.joint.x - lerp(leg.hip.x, leg.hock.x, .61f), -.145f, .16f);
+      float arc = clamp(leg.joint.x - lerp(leg.hip.x, leg.hock.x, .61f), -.088f, .101f);
       for (int j = 0; j < n; ++j) {
         // Start at the leading edge and walk eight axial and six
         // circumferential intervals twice, mirroring the opposite flank.
-        int a = (rear ? 12 : 24) - std::clamp(j - 3, 0, 8) + std::clamp(j - 17, 0, 8);
-        int b = 8 + std::max(0, 3 - j) + std::clamp(j - 11, 0, 6) - std::max(0, j - 25);
-        if (sign < 0)
-          b = 30 - b;
+        auto [a, b] = rim(id, j);
         V3 root = points[a][b];
-        rootNormal[j] = normals[a][b];
+
         V2 q = Wildlife::direction(j * tau / n);
         float x = q.x, z = q.y;
         float outer = smooth(-.87f, .93f, z);
@@ -651,17 +763,17 @@ struct Bear {
           float band = rear ? x - .51f + .68f * t : x + .50f - .81f * t;
           float bellyWidth = smooth(.69f, .08f, fabsf(band));
           V3 v = between(root, ankle, t);
-          v.x += belly * arc * (.33f + .46f * outer);
+          v.y -= .063f * belly * (.33f + .67f * outer);
+          v.x += belly * arc * (.16f + .44f * outer);
           v.x += lift * x * (rear ? .013f : .009f) * (.42f + .58f * outer);
-          v.y += belly * (.025f * outer - .013f + .031f * (back - .5f) * (rear ? -1.f : 1.f));
+          v.y += belly * (.011f * outer - .005f);
           // Pull the web of skin into the armpit and inguinal fold.
           // Allow more of the limb to clear the belly as it reaches out.
           float tuck = lift * fold * (1.f - .69f * outer);
-          v.x += tuck * ((rear ? -.048f : .052f) + excursion * .28f);
-          v.y += tuck * .037f;
+          v.x += tuck * ((rear ? -.016f : .021f) + excursion * .101f);
           float power = (rear ? .019f : .014f) + .014f * load;
           float ham = rear ? back * (.010f + .007f * flex) : back * (.007f + .008f * load);
-          v.z += sign * (lift * outer * (.012f + power * bellyWidth + ham) - .016f * (1.f - outer) * belly);
+          v.z += sign * (lift * outer * (.027f + power * bellyWidth + ham) + .007f * (1.f - outer) * belly);
           shape[i][j] = v;
           float value = .79f + .13f * outer + .17f * bellyWidth - .11f * back - .17f * fold * (1 - outer);
           tint[i][j] = between(paint[a][b], coat * value, smooth(.02f, .67f, t)) * (1 - .33f * t * t);
@@ -692,7 +804,7 @@ struct Bear {
       }
       // Relax the transition in the two surface directions. The ribs
       // and the planted foot remain fixed throughout the smoothing.
-      for (int pass = 0; pass < 3; ++pass) {
+      {
         V3 previous[n], row[n];
         for (int j = 0; j < n; j++)
           previous[j] = shape[0][j];
@@ -707,6 +819,26 @@ struct Bear {
           }
         }
       }
+    }
+    void seamNormals(int id, const V3 (*points)[30], V3 (*normals)[30], LimbSurface &surface) {
+      constexpr int n = 28;
+      auto &[shape, tint, rootNormal] = surface;
+      float sign = sideOf(id);
+      for (int j = 0; j < n; j++) {
+        auto [a, b] = rim(id, j);
+        int left = hind(id) ? 4 : 16;
+        int x = a + (a == left + 8) - (a == left);
+        int z = b + (b == 14 || b == 22) - (b == 8 || b == 16);
+        V3 around = shape[0][(j + 1) % n] - shape[0][(j + n - 1) % n];
+        V3 along = norm(shape[1][j] - shape[0][j]) + norm(shape[0][j] - points[x][z]);
+        rootNormal[j] = normals[a][b] = norm(simd_cross(around, along) * sign);
+      }
+    }
+    void attach(int id, const LimbSurface &surface) {
+      constexpr int n = 28, rows = 19;
+      const auto &[shape, tint, rootNormal] = surface;
+      float sign = sideOf(id), length = hind(id) ? .185f : .153f;
+      auto &leg = limbs[id];
       // Longitudinal UVs follow the same follicle from extension through
       // compression, including the turn under the heel. No live arc lengths.
       constexpr float chart[rows] = {.689f, .641f, .593f, .545f, .497f, .449f, .401f, .353f, .305f, .273f,
@@ -718,7 +850,8 @@ struct Bear {
           V3 tangent = shape[std::min(i + 1, rows - 1)][j] - shape[std::max(0, i - 1)][j];
           V3 around = shape[i][(j + 1) % n] - shape[i][(j + n - 1) % n];
           V3 normal = norm(simd_cross(around, tangent) * sign);
-          normal = norm(between(rootNormal[j], normal, smooth(0, 4, i)));
+          if (!i)
+            normal = rootNormal[j];
           now[j] = at(shape[i][j], normal, tint[i][j], 12);
           now[j].pos.w = chart[i];
           now[j].normal.w = .02f + .791f * j / n + .106f * smooth(6, -2, i);
@@ -754,13 +887,15 @@ struct Bear {
       float breath = sinf(13.8f * t + .77f * sinf(t * 1.61f));
       float sample = .5f + .5f * cosf(3.97f * t + .84f * sinf(t * .81f));
       float sniff = .011f * sinf(t * 2.17f) + .008f * breath * sample;
-      float yaw = bear.turnHead + .118f * sinf(t * 1.21f) +
+      float yaw = .79f * bear.turnHead + .118f * sinf(t * 1.21f) +
                   feed * (.194f * cosf(1.74f * t) + .039f * sinf(5.46f * t));
       V3 line = {cosf(yaw), 0, sinf(yaw)}, side = {-sinf(yaw), 0, cosf(yaw)}, vertical = {0, 1, 0};
       float angle = lerp(.076f, -.914f, feed) + .112f * bear.alert + .037f * sinf(t * 2.1f) - .29f * run;
       V3 base = {.346f, .694f + body, rock};
       V3 skull = base + .394f * (line * cosf(angle) + vertical * sinf(angle));
-      skull += line * (feed * (.039f + .022f * sample + .003f * breath));
+      // Protract the muzzle as the head dips. Otherwise the neck can
+      // fold into the near shoulder while sniffing on a side slope.
+      skull += line * (feed * (.139f + .022f * sample + .003f * breath));
       float pitch = lerp(-.292f, -.93f, feed) + .176f * bear.alert + sniff + .025f * sinf(t * 1.16f);
       V3 front = line * cosf(pitch) + vertical * sinf(pitch);
       V3 up = vertical * cosf(pitch) - line * sinf(pitch);

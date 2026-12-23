@@ -1,6 +1,6 @@
 # Como o vale ganha vida
 
-[Guia e controles](LEIA-ME.md) · [Vídeo de 54 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.7.0/Yosemite-2.7.mp4) · [Código nativo](native)
+[Guia e controles](LEIA-ME.md) · [Vídeo de 54 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.8.0/Yosemite-2.8.mp4) · [Código nativo](native)
 
 As imagens desta página foram capturadas no aplicativo para macOS. Os atalhos levam ao cenário de cada cena. O enquadramento, a luz e a posição dos animais dependem de quando você chega e para onde olha.
 
@@ -8,19 +8,25 @@ As imagens desta página foram capturadas no aplicativo para macOS. Os atalhos l
 
 | Clareira de El Capitan · **3** | Corvo diante do paredão |
 | --- | --- |
-| ![Detalhe do focinho, das orelhas e da galhada do veado](capturas/v2.7/buck.jpg) | ![Penas abertas na ponta das asas de um corvo](capturas/v2.7/raven.jpg) |
+| ![Detalhe do focinho, das orelhas e da galhada do veado](capturas/v2.8/buck.jpg) | ![Penas abertas na ponta das asas de um corvo](capturas/v2.8/raven.jpg) |
 
-Os [três veados-mula](native/Wildlife.hpp) alternam entre pastar, observar e fugir. A [postura](capturas/v2.7/portrait.jpg) e a cauda de ponta preta se inspiram nas [referências do National Park Service](https://www.nps.gov/wica/learn/nature/mule-deer-odocoileus-hemionus.htm). Escolhem a direção levando em conta o terreno, os obstáculos, o grupo e a velocidade do visitante. A posição de cada casco fica fixa no terreno durante o apoio. O joelho e o jarrete se dobram em função da distância à anca. Os cascos têm duas metades que se afastam ligeiramente ao sustentar o peso. Ombros e coxas compartilham com o tronco um anel de 26 pontos por perna. Os tendões acompanham a flexão até o casco. A passada, a inclinação do corpo e a altura do peito variam entre caminhada e fuga. A mandíbula, as pálpebras e cada orelha têm movimentos próprios. Os dois corvos seguem arcos de voo e ganham altura com o alarme do grupo. O pulso dobra e as penas externas se abrem durante a batida das asas.
+Os [três veados-mula](native/Wildlife.hpp) alternam entre pastar, observar e fugir. A [postura](capturas/v2.8/portrait.jpg) e a cauda de ponta preta se inspiram nas [referências do National Park Service](https://www.nps.gov/wica/learn/nature/mule-deer-odocoileus-hemionus.htm). Escolhem a direção levando em conta o terreno, os obstáculos, o grupo e a velocidade do visitante. A posição de cada casco fica fixa no terreno durante o apoio. Quando o animal gira, a pata interna se solta antes que a anca ultrapasse o casco. A pata em suspensão descreve um arco que antecipa a direção da chegada. A malha distribui a flexão pelas seções vizinhas do joelho e do jarrete. A nuca segue a coluna quando o animal ergue a cabeça. Os cascos têm duas metades que se afastam ligeiramente ao sustentar o peso. Ombros e coxas compartilham com o tronco um anel de 26 pontos por perna. Os tendões acompanham a flexão até o casco. A passada, a inclinação do corpo e a altura do peito variam entre caminhada e fuga. A mandíbula, as pálpebras e cada orelha têm movimentos próprios. Os dois corvos seguem arcos de voo e ganham altura com o alarme do grupo. O pulso dobra e as penas externas se abrem durante a batida das asas.
 
 | Rio Merced · **2** | Pinheiral · **0** |
 | --- | --- |
-| ![Urso de pelagem canela na outra margem](capturas/v2.7/cinnamon.jpg) | ![Esquilo agarrado à casca do pinheiro](capturas/v2.7/climb.jpg) |
+| ![Urso de pelagem canela na outra margem](capturas/v2.8/cinnamon.jpg) | ![Esquilo agarrado à casca do pinheiro](capturas/v2.8/climb.jpg) |
 
 | Cascos fendidos de um veado-mula | Pata e garras de um urso-negro |
 | --- | --- |
-| ![Detalhe de cada metade dos cascos dianteiros](capturas/v2.7/hooves.jpg) | ![Pata dianteira do urso de pelagem canela pouco antes do apoio](capturas/v2.7/paw.jpg) |
+| ![Detalhe de cada metade dos cascos dianteiros](capturas/v2.8/hooves.jpg) | ![Pata dianteira do urso de pelagem canela pouco antes do apoio](capturas/v2.8/paw.jpg) |
 
-Os [dois ursos](native/Bear.hpp) são da mesma espécie. Veja de perto o [urso de Yosemite Creek](capturas/v2.7/black-bear.jpg) e o [de pelagem canela](capturas/v2.7/cinnamon-close.jpg). As cores se inspiram nos [ursos-negros de Yosemite](https://www.nps.gov/yose/learn/nature/bears.htm). Cada um escolhe onde farejar, apoia as patas no terreno e pode se afastar do visitante. A sola se orienta pela inclinação local do solo. O cotovelo e o punho acompanham o avanço da escápula sobre a pata apoiada. A pele cobre o tronco e as quatro pernas numa superfície contínua. Cada junção usa um anel de 28 pontos. As mudanças de volume junto à escápula, no antebraço e na coxa acompanham o peso sobre a pata e o alcance do passo. Os dedos se abrem levemente durante o apoio. A musculatura é uma aproximação geométrica. Em uma corrida com as pernas muito estendidas ainda pode haver dobras na face interna da coxa. A área das árvores e pedras que restringe a caminhada do urso independe da câmera.
+Os [dois ursos](native/Bear.hpp) são da mesma espécie. Veja de perto o [urso de Yosemite Creek](capturas/v2.8/black-bear.jpg) e o [de pelagem canela](capturas/v2.8/cinnamon-close.jpg). As cores se inspiram nos [ursos-negros de Yosemite](https://www.nps.gov/yose/learn/nature/bears.htm). Cada um escolhe onde farejar, apoia as patas no terreno e pode se afastar do visitante. A sola se orienta pela inclinação local do solo. O cotovelo e o punho acompanham o avanço da escápula sobre a pata apoiada. A pele cobre o tronco e as quatro pernas numa superfície contínua. Cada junção usa um anel de 28 pontos. As mudanças de volume junto à escápula, no antebraço e na coxa acompanham o peso sobre a pata e o alcance do passo. Os dedos se abrem levemente durante o apoio. No galope, a pata acelera ao deixar o chão, mantém a velocidade durante a parte central do movimento e freia para pousar. Nas curvas, a flexão lateral do jarrete tem um limite gradual. A malha reparte a rotação entre as fileiras de triângulos da axila e da virilha sem deslocar o ponto de apoio. A área das árvores e pedras que restringe a caminhada do urso independe da câmera.
+
+| Impulso do veado-mula | Corrida na margem do Merced |
+| --- | --- |
+| ![Veado-mula em pleno salto](capturas/v2.8/deer-run.jpg) | ![Patas do urso ao passar pela vegetação](capturas/v2.8/bear-run.jpg) |
+
+A musculatura é uma aproximação geométrica. A pele pode se comprimir muito em uma curva fechada. Os testes abaixo cobrem movimentos específicos e não descartam toda possível interseção entre a perna e o corpo.
 
 Os [esquilos](native/Squirrels.hpp) foram inspirados no esquilo-cinzento-ocidental, um dos [mamíferos do parque](https://www.nps.gov/yose/learn/nature/mammals.htm). O do pinheiral parte de um ponto sobre a malha escaneada do tronco. Ele salta pelo capim, acompanha a inclinação e a espessura do pinheiro e espera na casca. O de Vernal Fall se abriga junto à trilha.
 
@@ -30,7 +36,7 @@ Os [esquilos](native/Squirrels.hpp) foram inspirados no esquilo-cinzento-ocident
 
 | O focinho e as orelhas do urso | O esquilo de Vernal Fall |
 | --- | --- |
-| ![Detalhe do pelo e do focinho do urso em Yosemite Creek](capturas/v2.7/snout.jpg) | ![Patas do esquilo em torno da bolota](capturas/v2.7/creek.jpg) |
+| ![Detalhe do pelo e do focinho do urso em Yosemite Creek](capturas/v2.8/snout.jpg) | ![Patas do esquilo em torno da bolota](capturas/v2.8/creek.jpg) |
 
 O [sistema de pelagem](native/Groom.hpp) usa a pele em repouso para distribuir as raízes. Cada tufo mantém sua posição relativa no mesmo triângulo durante a animação. A inércia do movimento e a rajada local inclinam as pontas, com resposta mais discreta nos pelos curtos. A [GPU desenha os tufos](native/Groom.metal) na direção do pelo em cada parte do corpo, com comprimentos e tons variados. A densidade varia com o tamanho aparente do animal. Fios mais finos que um pixel perdem opacidade gradualmente. A projeção usa coordenadas relativas à câmera para preservar detalhes de milímetros em um vale com dezenas de quilômetros. Uma [projeção de luz](native/AnimalLight.metal) de 1.024 × 1.024 acompanha o animal em destaque para captar sombras menores que as da paisagem. Duas projeções adicionais usam a postura de cada quadro. A vista de baixo, de 512 × 512, localiza a superfície mais baixa e controla a sombra junto ao chão. A vista de cima, de 384 × 384, estima a luz do céu que chega a áreas como a parte interna das pernas e a mandíbula. O reflexo difuso do céu acompanha a curvatura do pelo sobre os ombros.
 
@@ -40,13 +46,17 @@ Com **O**, a [lente](native/Optics.metal) calcula quanto desfocar cada região a
 
 | Flores na clareira | Luz no pinheiral |
 | --- | --- |
-| ![Tremoços roxos entre hastes de capim](capturas/v2.7/lupine.jpg) | ![Fachos de luz e vegetação baixa na clareira de Tunnel View](capturas/v2.7/forest.jpg) |
+| ![Tremoços roxos entre hastes de capim](capturas/v2.8/lupine.jpg) | ![Fachos de luz e vegetação baixa na clareira de Tunnel View](capturas/v2.8/forest.jpg) |
 
-O terreno de aproximadamente 27 × 19 km usa uma grade de elevação de dois metros. As 5.806.360 árvores mantêm suas posições. A [geometria das copas](native/Forest.hpp) inclui oito variações de coníferas, quatro de carvalhos e duas de árvores secas. O inverno deixa os carvalhos sem folhas. A curta distância aparecem ramos laterais, folhas dobradas e agulhas em torno dos brotos. Os grupos maiores de folhas e agulhas desaparecem gradualmente na aproximação entre 29 e 16 m. Alguns grupos menores ainda usam superfícies texturizadas. Imagens substituem gradualmente as copas entre cerca de 88 e 141 m. A transição pode ficar visível com zoom alto.
+O terreno de aproximadamente 27 × 19 km usa uma grade de elevação de dois metros. As 5.806.360 árvores mantêm suas posições. A [geometria das copas](native/Forest.hpp) inclui oito variações de coníferas, quatro de carvalhos e duas de árvores secas. O inverno deixa os carvalhos sem folhas. Pressione **⌥ + 4** para olhar de baixo do carvalho ou **⌥ + 0** para fazer o mesmo no pinheiral. Caminhe de lado para enxergar os espaços entre ramos em diferentes profundidades.
+
+Até 10 m do tronco, a árvore inteira usa folhas ou agulhas individuais em 3D. Cada folha de carvalho tem pecíolo, nervura central curva e duas margens com recortes assimétricos. As nervuras menores são desenhadas pelo [material da folha](native/Park.metal). As agulhas têm seção triangular e afilam até a ponta. Os quatro modelos de carvalho somam 61.233 folhas, e os oito de pinheiro somam 645.171 agulhas. O aplicativo reutiliza essas malhas nas árvores próximas.
+
+A distância é medida na horizontal até a base da árvore. Entre 10 e 19 m, grupos texturizados entram aos poucos e a geometria individual sai em momentos ligeiramente diferentes para cada folha. Entre 88 e 141 m, a copa cede lugar a uma imagem da árvore. O zoom alto pode revelar as transições.
 
 | Carvalho em Yosemite Creek | Pinheiro de Tunnel View |
 | --- | --- |
-| ![Luz atravessando as folhas do carvalho](capturas/v2.7/oak-interior.jpg) | ![Ramificações no interior da copa do pinheiro](capturas/v2.7/pine-interior.jpg) |
+| ![Luz atravessando as folhas do carvalho](capturas/v2.8/oak-interior.jpg) | ![Ramificações no interior da copa do pinheiro](capturas/v2.8/pine-interior.jpg) |
 
 Ao iniciar o aplicativo, o [cálculo da luz difusa](native/Canopy.hpp) distribui a área dos galhos e da folhagem de cada modelo em uma grade de 44 × 44 × 44 células. O programa estima quanto céu fica visível em nove direções e guarda o resultado nos vértices. Essa parcela acompanha os galhos ao vento. A luz solar direta e as sombras da paisagem se atualizam durante o passeio.
 
@@ -58,7 +68,7 @@ Duas rochas e um tronco somam 17.200 triângulos provenientes de [escaneamentos 
 
 | Tunnel View | Curry Village |
 | --- | --- |
-| ![O vale na sombra e o topo dos paredões iluminado](capturas/v2.7/last-sun.jpg) | ![Luz das janelas de Curry Village na hora azul](capturas/v2.7/lanterns.jpg) |
+| ![O vale na sombra e o topo dos paredões iluminado](capturas/v2.8/last-sun.jpg) | ![Luz das janelas de Curry Village na hora azul](capturas/v2.8/lanterns.jpg) |
 
 Pressione **G** durante o dia. O sol leva 68 segundos até o entardecer e mais 24 até a hora azul. A sequência então se inverte. **G** também pausa o ciclo e **T** escolhe um clima. O horário é artístico.
 
@@ -69,7 +79,7 @@ Pressione **G** durante o dia. O sol leva 68 segundos até o entardecer e mais 2
 
 Pressione **3**, olhe um pouco para baixo e fique parado por alguns segundos. Repare primeiro no capim à sua frente e depois nas copas mais distantes. Com fones, acompanhe o som do vento conforme ele atravessa a clareira.
 
-O capim, os galhos, as copas, a água e a névoa respondem à mesma rajada. O simulador calcula a intensidade do vento em cada ponto do terreno. As hastes dobram a partir da raiz. Cada [galho](native/TreeWind.metal) gira no ponto em que nasce e herda a inclinação do tronco. Os ramos respondem à rajada local com atrasos diferentes. No carvalho, as folhas das pontas dobram a partir do pecíolo. Nos pinheiros, os dois lados de cada ramo se curvam em torno do eixo central. O interior das copas ainda usa grupos de folhas texturizados. O mapa de sombras acompanha cada quadro da animação, inclusive com a câmera parada.
+O capim, os galhos, as copas, a água e a névoa respondem à mesma rajada. O simulador calcula a intensidade do vento em cada ponto do terreno. As hastes dobram a partir da raiz. Cada [galho](native/TreeWind.metal) gira no ponto em que nasce e herda a inclinação do tronco. Os ramos respondem à rajada local com atrasos diferentes. Cada folha e agulha herda a rotação do ramo e tem uma oscilação própria. A base fica presa ao ponto de inserção e o deslocamento cresce em direção à ponta. O mapa de sombras acompanha cada quadro da animação, inclusive com a câmera parada.
 
 A passagem a pé ou de bicicleta também afasta as plantas. O capim volta à posição aos poucos. As pequenas áreas escuras junto às raízes são uma aproximação da luz bloqueada pelas touceiras.
 
@@ -77,7 +87,7 @@ A passagem a pé ou de bicicleta também afasta as plantas. O capim volta à pos
 
 Comece em **6** e siga a margem em direção aos degraus. O atalho **9** chega perto das pedras molhadas. Gire devagar, escute a água e observe o brilho mudar nas faces do granito.
 
-![Névoa e respingos perto de Vernal Fall](capturas/v2.7/spray.jpg)
+![Névoa e respingos perto de Vernal Fall](capturas/v2.8/spray.jpg)
 
 A [descrição da Mist Trail pelo National Park Service](https://www.nps.gov/yose/planyourvisit/vernalnevadatrail.htm) orientou a escolha dos degraus e da névoa. O traçado e os degraus são ilustrativos. A superfície usada para caminhar é suavizada.
 
@@ -95,30 +105,34 @@ Em **8**, partindo de um dia claro, aperte **T** duas vezes. Caminhe ou pedale u
 
 O [guia de arquitetura do parque](https://www.nps.gov/yose/learn/management/upload/senseofplace.pdf) e o [estudo histórico de Camp Curry](https://www.nps.gov/parkhistory/online_books/yose/camp_curry_clr.pdf) orientaram detalhes das tendas, das janelas e dos apoios de madeira. A distribuição das construções continua aproximada.
 
-## Testes do aplicativo 2.7
+## Testes do aplicativo 2.8
 
-No Apple M4 Pro, o teste sem janela usa saída de 2.560 × 1.080 e escala de renderização de 124%. Cada média abaixo considera 120 quadros depois de seis de aquecimento. A coluna ciclo inclui simulação, envio dos comandos e espera pela GPU. O tempo na tela varia com a resolução e a carga do Mac.
+No Apple M4 Pro, o teste sem janela usa saída de 2.560 × 1.080 e escala de renderização de 124%. Cada média abaixo considera 120 quadros depois de seis de aquecimento. Os dois últimos pontos usam os atalhos de observação das copas com a câmera parada. Nos outros pontos, o visitante corre em frente. A coluna ciclo inclui simulação, envio dos comandos e espera pela GPU. O tempo na tela varia com a resolução e a carga do Mac.
 
 | Ponto | GPU em ms | Ciclo em ms |
 | --- | ---: | ---: |
-| Tunnel View | 13,27 | 15,04 |
-| Valley View | 22,83 | 25,30 |
-| El Capitan | 17,17 | 21,77 |
-| Mirror Lake | 22,76 | 24,90 |
-| Glacier Point | 7,93 | 9,27 |
-| Mist Trail | 27,33 | 29,58 |
+| Tunnel View | 12,47 | 13,45 |
+| Valley View | 22,52 | 24,18 |
+| El Capitan | 16,08 | 20,45 |
+| Mirror Lake | 22,28 | 24,14 |
+| Glacier Point | 7,91 | 9,13 |
+| Mist Trail | 26,83 | 28,94 |
+| Carvalho (⌥ + 4) | 12,13 | 13,29 |
+| Pinheiral (⌥ + 0) | 18,43 | 20,51 |
 
-**Observação de animais.** Em testes separados de 20 quadros por ponto com **O** ativo e saída de 1.920 × 1.080, as médias do ciclo foram 22,78 ms em Yosemite Falls, 20,03 ms em Valley View, 15,97 ms no Pinheiral, 15,28 ms em Vernal Fall e 18,96 ms em El Capitan. No último quadro de cada tomada, o número de tufos visíveis enviados para desenho variou de 85.839 a 132.537.
+**Observação de animais.** Em testes separados de 20 quadros por ponto com **O** ativo e saída de 1.920 × 1.080, as médias do ciclo foram 20,96 ms em Yosemite Falls, 23,50 ms em Valley View, 17,92 ms no Pinheiral, 14,84 ms em Vernal Fall e 18,78 ms em El Capitan. No último quadro de cada tomada, o número de tufos visíveis enviados para desenho variou de 85.839 a 129.383.
 
-**Movimento.** O [teste de animação](native/Motion.hpp) renderiza 180 quadros por cena a intervalos de 1/60 s em 960 × 540. Em cada uma das duas cenas de vento, com a câmera parada, houve 180 atualizações de sombras. Para detectar solavancos periódicos, o teste calcula a variação absoluta de luminosidade entre quadros consecutivos e separa as medições em quatro grupos pela posição no ciclo. As médias variaram de 2,289 a 2,308 em 255 no carvalho e de 1,072 a 1,080 no pinheiral.
+**Movimento.** O [teste de animação](native/Motion.hpp) renderiza 180 quadros por cena a intervalos de 1/60 s em 960 × 540. Em cada uma das duas cenas de vento, com a câmera parada, houve 180 atualizações de sombras. Para detectar solavancos periódicos, o teste calcula a variação absoluta de luminosidade entre quadros consecutivos e separa as medições em quatro grupos pela posição no ciclo. As médias variaram de 2,512 a 2,527 em 255 no carvalho e de 1,744 a 1,760 no pinheiral.
 
 Nas outras três cenas, o teste verificou as coordenadas da pelagem em todas as poses e acompanhou os apoios do veado-mula e dos dois ursos. Em 18 poses, o programa também reconstruiu a conectividade dos triângulos da pele e verificou se uma mesma superfície alcançava o tronco e a região das quatro patas. Nenhum ponto de apoio se deslocou enquanto a mesma pata permaneceu plantada. Essa medição acompanha o ponto no terreno. A superfície da pata ainda pode se mover alguns milímetros ao tocar o chão, especialmente em mudanças rápidas de direção.
 
-**Continuidade.** Em 16 fronteiras entre células da paisagem, com vento e animações congelados, o maior percentual de pixels cujo canal verde variou mais de 40 em 255 foi de 1,982% ao deslocar a câmera em dois milímetros e de 0,012% mantendo a câmera fixa. A medição cobre apenas os pontos testados.
+**Curvas e arrancadas.** O [teste de poses extremas](native/Extremes.hpp) acompanha a orientação dos triângulos da pele em quadros consecutivos. Inclui 1.080 poses do grupo de veados e 630 do urso de pelagem canela a 60 Hz, além de 432 poses do urso a 24 Hz. O visitante muda de lado durante a fuga e também se aproxima de bicicleta. O veado atingiu 5,70 m/s e o urso, 4,36 m/s. Em 50.516.436 pares de triângulos, nenhuma normal geométrica mudou mais de 90° de um quadro para o seguinte. Os pontos de apoio monitorados do macho e do urso ficaram fixos durante o contato.
 
-**Luz distante.** Em Glacier Point, o sol avançou por 120 intervalos de 1/30 s. O teste em 1.280 × 720 mediu as linhas 190 a 569 da imagem. O pico de pixels com variação superior a 40 em 255 no canal vermelho foi de 0,0023%. A GPU levou em média 9,05 ms por quadro nessa cena.
+**Continuidade.** Em 16 fronteiras entre células da paisagem, com vento e animações congelados, o maior percentual de pixels cujo canal verde variou mais de 40 em 255 foi de 1,978% ao deslocar a câmera em dois milímetros e de 0,012% mantendo a câmera fixa. A medição cobre apenas os pontos testados.
 
-**Interação.** Os testes verificam cinco enquadramentos sem deslocar o visitante, a reação dos dois ursos, a fuga e o retorno dos dois esquilos e a subida no pinheiro. Também exercitam a bicicleta, o mapa, o áudio, os passos na água e uma caminhada de 66,5 m até a base de Vernal Fall.
+**Luz distante.** Em Glacier Point, o sol avançou por 120 intervalos de 1/30 s. O teste em 1.280 × 720 mediu as linhas 190 a 569 da imagem. O pico de pixels com variação superior a 40 em 255 no canal vermelho foi de 0,0023%. A GPU levou em média 9,53 ms por quadro nessa cena.
+
+**Interação.** Os testes verificam cinco enquadramentos sem deslocar o visitante, a reação dos dois ursos, a fuga e o retorno dos dois esquilos e a subida no pinheiro. Também exercitam os dois atalhos para observar as copas, a bicicleta, o mapa, o áudio, os passos na água e uma caminhada de 66,5 m até a base de Vernal Fall.
 
 ### Reproduzir os testes
 
@@ -127,7 +141,7 @@ Depois de [compilar o aplicativo](README.md#build-from-source), execute na raiz 
 ```sh
 out="$(mktemp -d)"
 game=./Yosemite.app/Contents/MacOS/Yosemite
-for mode in wildlife sierra test living elements render
+for mode in extremes wildlife sierra test living elements render
 do
   "$game" --"$mode" "$out" || break
 done
@@ -139,7 +153,7 @@ open "$out"
 
 Para gravar o vídeo, execute `./scripts/weather-reel.sh --motion` com Node.js e FFmpeg com drawtext e libx264 instalados. O aplicativo renderiza nove cenas a 60 quadros por segundo em 1.920 × 1.080. A mixagem estéreo usa o vento, a orientação, a proximidade da água e os passos registrados em cada quadro.
 
-Com o vídeo gravado, execute `./scripts/motion-study.sh` para gerar o [estudo de movimento de 24 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.7.0/Yosemite-2.7-details.mp4). O corte mostra cinco trechos ampliados sem áudio. Exibe cada quadro original por 1/30 s, em meia velocidade, sem interpolação.
+Com o vídeo gravado, execute `./scripts/motion-study.sh` para gerar o [estudo de movimento de 24 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.8.0/Yosemite-2.8-details.mp4). O corte mostra cinco trechos ampliados sem áudio. Exibe cada quadro original por 1/30 s, em meia velocidade, sem interpolação.
 
 ### Referências de criação
 

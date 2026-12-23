@@ -354,6 +354,13 @@ struct Walker {
     auto &s = spots[i];
     warp(l, s.x, s.z, s.angle, s.pitch);
   }
+  // Ground-level starts for the two canopy shots, also available on foot.
+  void canopy(Land &l, bool oak) {
+    if (oak)
+      warp(l, 13946.3f, 8876.1f, 215, 49);
+    else
+      warp(l, 6631, 11898, 201, 64);
+  }
   int photoAnchor() const { return nearest == forestStop ? 0 : nearest; }
   float range(int i) const { return hypotf(x - spots[i].x, z - spots[i].z); }
   void locate() {

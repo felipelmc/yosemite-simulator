@@ -7,7 +7,7 @@
 struct PineVertex {
   V4 position;         // xyz in object space, w is the height of insertion
   simd_half4 normal;   // w is the bending weight along the supporting limb
-  simd_half4 material; // uv, reflected light (negative for distant fill), tier
+  simd_half4 material; // uv (u >= 2 for opaque blades), reflected light, tier
   simd_half4 fork;     // secondary attachment point and signed parent azimuth
   simd_half4 bud;      // terminal attachment point and local phase
 };
@@ -140,28 +140,55 @@ struct PineMesh {
       indices.insert(indices.end(), {uint32_t(q), uint32_t(k), uint32_t(i == 2 ? q + 1 : k + 1)});
     }
   }
-  // Fascicles spiral towards the growing tip. Vary both the emergence
-  // angle and length and leave the first internode relatively bare.
-  void needles(V3 base, V3 tip, float light) {
+  // The near crown uses opaque surfaces throughout. Across a blade,
+  // U runs from 2 to 3, with the midrib at 2.5. V measures distance
+  // from the leaf base to the tip. Negative V is the oak petiole.
+  void triangle(uint32_t a, uint32_t b, uint32_t c) { indices.insert(indices.end(), {a, b, c}); }
+  // Fascicles sit around the whole shoot. Each needle grows out from a
+  // shared socket, through a triangular section, then tapers to a point.
+  void needles(V3 base, V3 tip, float light, bool inner = false) {
     if (layer != 3)
       return;
     V3 axis = simd_normalize(tip - base);
     V3 right = simd_normalize(simd_cross(axis, V3{0, 1, 0})), up = simd_cross(right, axis);
-    float l = std::min(.0062f, simd_distance(base, tip) * .31f);
-    for (int j = 0; j < 10; ++j) {
-      float t = (j + .63f * hash(order, j, 11)) / 10.f;
-      float phase = j * 2.4f + origin * 73.f + bud.w;
-      V3 side = right * cosf(phase) + up * sinf(phase);
-      V3 width = simd_cross(axis, side) * (.052f * l);
-      V3 p = base + (tip - base) * (.11f + .77f * t);
-      V3 q = p + l * (axis * (.33f + .62f * t) + side * (.84f - .41f * t)) *
-                     (.68f + .63f * hash(j, order, 71));
-      V3 n = simd_normalize(side + V3{0, .35, 0});
-      float shade = light * (.75f + .48f * hash(order, j, 79));
-      uint32_t k = add(p - width, n, support, 2, 0, shade);
-      add(p + width, n, support, 2, 1, shade);
-      add(q, n, support, 3, 0, shade * 1.27f);
-      indices.insert(indices.end(), {k, k + 1, k + 2});
+    float length = simd_distance(base, tip);
+    int clusters = clamp(int(8.f + 276.f * length), 9, inner ? 14 : 21);
+    float phase = bud.w + origin * 73.f + 6.28f * hash(order, prototype, 65);
+    float scale = std::min(.0126f, length * .38f + .0066f);
+    for (int j = 0; j < clusters; ++j) {
+      float t = (j + hash(order, j, 11) * .67f) / clusters;
+      float angle = phase + 2.39996f * j + .74f * hash(order, j, 67);
+      V3 side = right * cosf(angle) + up * sinf(angle);
+      V3 around = simd_cross(axis, side);
+      float along = inner ? .22f + .77f * t : .04f + .95f * t;
+      V3 socket = base + (tip - base) * along;
+      float axial = .28f + .91f * t + .51f * hash(order, j, 63);
+      for (int k = -1; k <= 1; ++k) {
+        int key = 3 * j + k + 1;
+        float seed = hash(order, key, 62);
+        float l = scale * (.74f + .64f * seed);
+        V3 dir = simd_normalize(side * (1.f - .48f * t) + axis * (axial + .39f * (seed - .5f)) +
+                                around * (k * (.16f + .39f * hash(order, key, 75))));
+        V3 wing = simd_normalize(simd_cross(axis, dir));
+        V3 ridge = simd_cross(dir, wing);
+        V3 end = socket + l * dir;
+        float bend = .21f + .21f * hash(order, key, 18);
+        V3 joint = socket + l * (dir * bend - ridge * (.011f + .037f * seed));
+        float width = (.036f + .026f * hash(order, key, 129)) * l;
+        float shade = light * (.78f + .36f * hash(order, key, 79));
+        V3 n = simd_normalize(side + V3{0, .38, 0});
+        int q = add(socket, n, support, 2.5f, 0.f, shade);
+        add(joint - wing * width, simd_normalize(n - wing * .68f), support, 2.f, bend, shade);
+        add(joint + wing * width, simd_normalize(n + wing * .68f), support, 3.f, bend, shade);
+        add(joint + ridge * (width * .87f), n, support, 2.5f, bend, shade);
+        add(end, simd_normalize(n + dir * .53f), support, 2.5f, 1.f, shade);
+        triangle(q, q + 2, q + 1);
+        triangle(q, q + 1, q + 3);
+        triangle(q, q + 3, q + 2);
+        triangle(q + 4, q + 1, q + 2);
+        triangle(q + 4, q + 3, q + 1);
+        triangle(q + 4, q + 2, q + 3);
+      }
     }
   }
   // A continuous, tapered limb through all of the load-bearing sockets.
@@ -192,32 +219,100 @@ struct PineMesh {
       }
     }
   }
-  // Staggered leaves along the last internode. The crease follows the
-  // midrib. Each leaf has its own pitch, twist, scale and reflected light.
+  // Alternate oak leaves. A tapered stalk joins the woody axis to a
+  // bowed midrib. Lobes and sinuses are vertices on each side, with a
+  // little asymmetry in their pitch and outline. No alpha cutouts.
   void blades(V3 base, V3 tip, int key, float light) {
     if (layer != 3)
       return;
     V3 axis = simd_normalize(tip - base);
     V3 right = simd_normalize(simd_cross(axis, V3{0, 1, 0})), up = simd_cross(right, axis);
-    for (int i = 0; i < 3; ++i) {
-      float a = i * 2.4f + bud.w + key * 1.41f;
-      float seed = hash(i + key * 21, order, 41);
-      float t = .30f + .286f * i + .12f * seed;
-      V3 start = base + (tip - base) * t;
-      V3 dir = simd_normalize(axis * (.22f + .68f * seed) + cosf(a) * right + sinf(a) * up);
-      V3 cross = simd_normalize(simd_cross(dir, V3{0, 1, 0}));
-      V3 normal = simd_normalize(simd_cross(cross, dir) + cross * (.71f * sinf(3.47f * a)));
-      cross = simd_cross(dir, normal);
-      float l = .010f + .011f * hash(i + key * 11, order, 415);
-      float shade = light * (.65f + .58f * seed);
-      int q = add(start, normal, support, .875f, .995f, shade);
-      for (int k = -1; k <= 1; ++k) {
-        V3 p = start + l * (.54f * dir + k * .38f * cross + (abs(k) * .074f + .057f) * normal);
-        add(p, simd_normalize(normal - k * .39f * cross), support, .875f + k * .12f, .868f, shade);
+    int count = clamp(int(5.f + simd_distance(base, tip) * 158.f), 9, key == 2 ? 9 : 18);
+    float phase = bud.w + key * 1.41f + hash(order, key, 882) * 6.28f;
+    for (int i = 0; i < count; ++i) {
+      auto variation = [&](int salt) { return hash(key * 31 + i, order, salt); };
+      float a = phase + i * 2.39996f + .94f * variation(87);
+      float t = key == 2 ? .19f : .03f;
+      t += (1.f - t) * (i + .84f * variation(41)) / count;
+      V3 socket = base + (tip - base) * t;
+      V3 lateral = right * cosf(a) + up * sinf(a);
+      V3 dir = simd_normalize(axis * (.13f + .79f * variation(42) + .24f * t) + lateral +
+                              V3{0, .39f * variation(89) - .18f, 0});
+      V3 wing = simd_normalize(simd_cross(dir, V3{0, 1, 0}));
+      V3 normal = simd_normalize(simd_cross(wing, dir) + wing * (2.43f * variation(62) - 1.215f));
+      wing = simd_cross(dir, normal);
+      float l = (.011f + .0095f * variation(415)) * (.88f + .23f * t);
+      float width = l * (.255f + .123f * variation(711));
+      float shade = light * (.60f + .34f * variation(32) + .08f * t);
+      float arch = .08f + .25f * variation(61);
+      float curl = .02f + .23f * variation(73);
+      float twist = 1.17f * (variation(81) - .5f);
+      V3 root = socket + l * (dir * .16f + normal * .034f);
+      float r = l * .023f;
+      int petiole = add(socket - wing * r, normal, support, 2.45f, -.16f, shade);
+      add(socket + wing * r, normal, support, 2.55f, -.16f, shade);
+      add(socket - normal * r, -normal, support, 2.5f, -.16f, shade);
+      int first = add(root, normal, support, 2.5f, 0, shade);
+      triangle(petiole, petiole + 1, first);
+      triangle(petiole + 1, petiole + 2, first);
+      triangle(petiole + 2, petiole, first);
+      auto rib = [&](float s) {
+        return root +
+               l * (dir * s + normal * (s * (arch - s * (arch + curl))) + wing * (.16f * s * s * twist));
+      };
+      auto tangentNormal = [&](float s) {
+        return normal + dir * (2.f * s * (arch + curl) - arch) - wing * (twist * s);
+      };
+      // Each side has its own lobe depths and skew. The midrib supports
+      // the lobes at the notches so their margins do not fold over.
+      static constexpr float spine[] = {0.f, .26f, .475f, .69f, 1.f};
+      for (int j = 1; j <= 4; ++j) {
+        float s = spine[j];
+        add(rib(s), simd_normalize(tangentNormal(s)), support, 2.5f, s, shade);
       }
-      add(start + l * dir, normal, support, .875f, .755f, shade * 1.25f);
-      quad(q, q + 1, q + 2, q + 4);
-      quad(q, q + 2, q + 3, q + 4);
+      for (int side : {-1, 1}) {
+        static constexpr float along[] = {.103f, .18f,  .239f, .27f,  .312f, .398f, .461f,
+                                          .482f, .546f, .615f, .694f, .713f, .807f, .895f};
+        static constexpr float profile[] = {.38f,  .67f,  .72f,  .549f, .633f, .91f,  .958f,
+                                            .662f, .848f, .998f, .916f, .65f,  .684f, .422f};
+        float roll = .051f + .36f * variation(83 + side);
+        float skew = .060f * (variation(382 + side) - .5f);
+        float depth = .12f * variation(386 + side);
+        int edge = vertices.size();
+        float prevS = 0, prevW = 0;
+        for (int j = 0; j < 14; ++j) {
+          float s = along[j] + skew + .021f * (variation(93 + side * 15 + j) - .5f);
+          float w = profile[j] * (.87f + .13f * variation(132 + side * 15 + j));
+          if (j == 3 || j == 7 || j == 11)
+            w -= depth;
+          // Preserve winding through the notches, even on highly skewed
+          // leaves. Each fan progresses in angle around its own rib point.
+          if (j) {
+            float pivot = spine[j <= 5 ? 1 : j <= 9 ? 2 : 3];
+            s = std::max(s, pivot + w * (prevS - pivot) / prevW + .018f);
+          }
+          prevS = s;
+          prevW = w;
+          float fold = roll + side * s * twist + .046f * (variation(691 + j) - .5f);
+          V3 p = rib(s) + width * w * (wing * side + normal * fold);
+          V3 n = simd_normalize(tangentNormal(s) - wing * (side * roll * 1.45f));
+          add(p, n, support, 2.5f + side * .5f * w, s, shade);
+        }
+        auto face = [&](int a, int b, int c) {
+          if (side > 0)
+            triangle(a, b, c);
+          else
+            triangle(a, c, b);
+        };
+        face(first, edge, first + 1);
+        for (int j = 0; j < 13; j++) {
+          int center = first + (j < 5 ? 1 : j < 9 ? 2 : 3);
+          if (j == 5 || j == 9)
+            face(center - 1, edge + j, center);
+          face(center, edge + j, edge + j + 1);
+        }
+        face(first + 3, edge + 13, first + 4);
+      }
     }
   }
   // California black oak habit. Permanent scaffolds fork close to the ground,
@@ -284,6 +379,7 @@ struct PineMesh {
               stem(elbow, twig, .0011f, .22f, 1.1f, 3);
               spur(elbow, spurTip, .00105f, 1.f);
             }
+            blades(base, elbow, 2, brightness * 1.06f);
             blades(elbow, twig, 0, brightness * 1.31f);
             blades(elbow, spurTip, 1, brightness * 1.16f);
             float spread = .058f + .034f * rnd();
@@ -297,7 +393,7 @@ struct PineMesh {
               V3 last = twig + dir * (.047f * rnd()) + up * (.088f * rnd() - .041f) + cross * (side * .043f);
               if (layer == 2)
                 spur(junction, last, .00086f, 1.08f);
-              blades(junction, last, side + 3, brightness * 1.29f);
+              blades(junction, last, side + 4, brightness * 1.29f);
               spray(junction, last, .044f, roll + side * .85f, brightness * 1.09f, 2);
               spray(side > 0 ? elbow : base, side > 0 ? twig : elbow, .035f, roll - side * .69f,
                     brightness * .96f, 2);
@@ -354,6 +450,13 @@ struct PineMesh {
     prototype = type;
     for (layer = 0; layer < 4; layer++) {
       order = 0;
+      if (layer == 3 && type < 12) {
+        // The close mesh dominates allocation. Size from the number of
+        // supporting twigs to avoid repeatedly copying a multi-MB buffer.
+        size_t estimate = size_t(ends[2]) * (type < 8 ? 7 : 12);
+        vertices.reserve(estimate);
+        indices.reserve(estimate * 4);
+      }
       if (type >= 8) {
         if (type < 12)
           oak();
@@ -419,6 +522,7 @@ struct PineMesh {
             lateral(start, f);
             if (layer == 2)
               stem(start, last, r * .39f, .17f, .91f, 3);
+            needles(start, last, light, true);
             spray(start, last, .36f * l, side * (rnd() - .75f), light, b % 3 == 0 ? 0 : 1);
             spray((start + last) * .5f, last + (last - start) * .26f, .287f * l, side * (.71f + rnd()),
                   light * 1.13f, 2);
@@ -495,19 +599,6 @@ struct CrownAtlas {
         }
       }
     }
-    // The unused lower right corner holds one lobed leaf.
-    for (int y = 0; y < 256; ++y)
-      for (int x = 0; x < 256; ++x) {
-        float u = (x - 128) / 124.f, t = (250.f - y) / 245.f;
-        float angle = 29.f * t - fabsf(u) * 3.6f + u * .59f;
-        float lobe = .74f + .18f * sinf(angle) + .036f * sinf(111.f * t + u * 19.f);
-        float breadth = 1.f - fabsf(2.f * t - 1.f);
-        if (t < 0 || t > 1 || fabsf(u) > std::max(.016f, lobe * breadth))
-          continue;
-        float veins = fabsf(u) < .023f ? .21f : .085f * powf(.5f + .5f * sinf(angle), 11.f);
-        pixels[(768 + y) * size + x + 768] =
-            color(V3{104, 137, 52} * (.88f + .13f * u + veins + .083f * hash(x, y)));
-      }
   }
   void project(const PineMesh &mesh, bool winter = false) {
     int kind = mesh.prototype - 8;

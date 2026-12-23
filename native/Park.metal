@@ -682,7 +682,7 @@ vertex Out foliageVertex(uint id [[vertex_id]], uint idx [[instance_id]], consta
     // Deciduous crowns shed their leaves in the snow scene.
     if (oak && f.exposure.z > .5 && material.x >= 0.)
       return {float4(-3., -3., 1., 1.), base, float3(0, 1, 0), float4(0), uv, 1};
-    float fade = 1. - (material.w > 2.5   ? smoothstep(7., 13., d)
+    float fade = 1. - (material.w > 2.5   ? smoothstep(12., 18.9, d)
                        : material.w > 1.5 ? smoothstep(20., 33., d)
                        : material.w > .5  ? smoothstep(47., 71., d)
                                           : smoothstep(91., 141., d));
@@ -690,6 +690,14 @@ vertex Out foliageVertex(uint id [[vertex_id]], uint idx [[instance_id]], consta
     if (material.z < 0.) {
       fade *= smoothstep(16., 29., d);
       material.z = -material.z;
+    } else if (material.x >= 0. && material.x <= 1.) {
+      // No perforated sprays remain inside the close crown.
+      fade *= smoothstep(10., 18., d);
+    } else if (material.x > 1.) {
+      // Offset the transition per blade. All vertices of a leaf share
+      // the same pigment and bud, including the stem and the rim.
+      float phase = fract(material.z * 33.81 + float(branch.bud.w) * 5.19);
+      fade = 1. - smoothstep(11. + 4.3 * phase, 14.5 + 4.3 * phase, d);
     }
     if (fade < .001)
       return {float4(-3., -3., 1., 1.), base, float3(0, 1, 0), float4(0), uv, 1};
@@ -754,10 +762,8 @@ float4 leaves(Out in, uint kind, texture2d<float> pineA, texture2d<float> pineB,
   if (kind == 4) {
     if (in.color.z < .001 || (in.color.z < .999 && hash2(floor(in.uv * float2(101., 227.))) > in.color.z))
       discard_fragment();
-    if (in.uv.x < 0.)
+    if (in.uv.x < 0. || in.uv.x > 1.)
       return float4(1.);
-    if (in.uv.x > 1.)
-      return float4(.066, .118, .027, 1.);
     if (in.color.x >= 1.) {
       raw = oakAtlas.sample(tex, in.uv);
       if (raw.a < .30)
@@ -858,6 +864,30 @@ fragment half4 foliageFragment(Out in [[stage_in]], constant Frame &f [[buffer(0
         c = mix(c, float3(luma(c)), .54) * (in.color.x >= 2. ? 2.31 : 1.17);
       c = mix(c, float3(.48, .54, .59), f.exposure.z * smoothstep(.36, .94, n.y));
     } else {
+      if (in.uv.x > 1.) {
+        // Blade coordinates survive branch motion and distinguish the
+        // petiole, central rib, branching veins and translucent margins.
+        float u = (in.uv.x - 2.5) * 2., v = in.uv.y;
+        float width = abs(u);
+        float young = smoothstep(.68, 1.48, in.color.y);
+        if (in.color.x >= 1.) {
+          float lateral = v * 4.03 - .55 * width - .073 * u;
+          float footprint = fwidth(u) + fwidth(lateral);
+          float rib = 1. - smoothstep(.012, .067, width + .02 * v);
+          float vein = 1. - smoothstep(.01, .061, abs(fract(lateral + .5) - .5));
+          float detail = (1. - smoothstep(.09, .72, footprint)) * (1. - smoothstep(.52, .98, v));
+          float3 blade = mix(float3(.046, .089, .015), float3(.118, .176, .027), young);
+          // Keep colour mottling in leaf space and band-limit it under
+          // minification. Neither the silhouette nor shading uses a cutout.
+          float mottling = noise2(float2(u * 3., v * 8.) + float2(5., 12.) * in.color.y);
+          blade *= .78 + .2 * v + .12 * width + .30 * (mottling - .5) * detail;
+          blade += detail * (.64 * rib + .24 * vein) * float3(.093, .081, .014);
+          shoot.rgb = v < 0. ? float3(.184, .119, .035) : blade;
+        } else {
+          shoot.rgb = mix(float3(.055, .115, .042), float3(.118, .202, .059), young);
+          shoot.rgb *= .64 + .64 * v + .085 * width;
+        }
+      }
       c = shoot.rgb * float3(.89, 1.12, .83) * in.color.y;
       if (in.color.x >= 1.)
         c *= mix(float3(.74, .97, 1.16), float3(1.27, .94, .79), fract(in.color.x));

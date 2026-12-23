@@ -1,7 +1,7 @@
 #include "Interface.hpp"
 #include "Film.hpp"
 #include "Observation.hpp"
-#include "Motion.hpp"
+#include "Extremes.hpp"
 
 static bool testing = false;
 static NSString *testDir = nil;
@@ -333,6 +333,12 @@ static NSString *testDir = nil;
       [self action:Spot + i];
       if (ui.page == 1)
         [self action:Teleport];
+      if ((event.modifierFlags & NSEventModifierFlagOption) && (i == 3 || i == forestStop)) {
+        engine->player.canopy(engine->land, i == 3);
+        lens = i == 3 ? 3.1f : 2.25f;
+        ui.intro = 0;
+        ui.notice(i == 3 ? @"Sob o carvalho   ·   Yosemite Creek" : @"Sob os pinheiros   ·   Tunnel View");
+      }
       return;
     }
   if (ui.page) {
@@ -550,10 +556,10 @@ static NSString *testDir = nil;
          atomically:YES];
   }
   [view action:Close];
-  auto tap = [&](unsigned short code, NSString *key) {
+  auto tap = [&](unsigned short code, NSString *key, NSEventModifierFlags modifiers = 0) {
     auto event = [NSEvent keyEventWithType:NSEventTypeKeyDown
                                   location:NSZeroPoint
-                             modifierFlags:0
+                             modifierFlags:modifiers
                                  timestamp:0
                               windowNumber:view.window.windowNumber
                                    context:nil
@@ -564,6 +570,12 @@ static NSString *testDir = nil;
     [view keyDown:event];
     [view keyUp:event];
   };
+  tap(21, @"4", NSEventModifierFlagOption);
+  if (e.player.pitch < .8f || view->lens < 3.f || fabsf(e.player.x - 13946.3f) > .01f)
+    exit(32);
+  tap(29, @"0", NSEventModifierFlagOption);
+  if (e.player.pitch < 1.f || view->lens < 2.f || fabsf(e.player.x - 6631.f) > .01f)
+    exit(33);
   tap(29, @"0");
   tap(5, @"g");
   tap(34, @"i");
@@ -621,6 +633,8 @@ static NSString *testDir = nil;
 
 int main(int argc, char **argv) {
   @autoreleasepool {
+    if (argc == 3 && strcmp(argv[1], "--extremes") == 0)
+      return checkExtremes(argv[2]);
     if (argc == 2 && strcmp(argv[1], "--motion") == 0)
       return checkMotion();
     if (argc == 3 && strcmp(argv[1], "--motion-reel") == 0 && !isatty(fileno(stdout)))
@@ -1146,8 +1160,13 @@ int main(int argc, char **argv) {
     }
     if (argc == 2 && strcmp(argv[1], "--benchmark") == 0) {
       Engine e(MTLCreateSystemDefaultDevice(), NSBundle.mainBundle.resourcePath.UTF8String);
-      for (int i : {0, 1, 2, 4, 6, 8}) {
-        e.player.spawn(e.land, i);
+      for (int i : {0, 1, 2, 4, 6, 8, 3, forestStop}) {
+        bool crown = i == 3 || i == forestStop;
+        if (crown) {
+          e.player.canopy(e.land, i == 3);
+          e.player.zoom = i == 3 ? 3.1f : 2.25f;
+        } else
+          e.player.spawn(e.land, i);
         Texture color = e.target(2560, 1080, finalFormat);
         double gpu = 0, total = 0;
         int n = 0;
@@ -1155,7 +1174,8 @@ int main(int argc, char **argv) {
           @autoreleasepool {
             double start = CACurrentMediaTime();
             e.advance(1. / 60);
-            e.player.move(e.land, 1.f / 60, 1, 0, true);
+            if (!crown)
+              e.player.move(e.land, 1.f / 60, 1, 0, true);
             Command cmd = e.render(color);
             [cmd waitUntilCompleted];
             if (cmd.error) {
@@ -1168,7 +1188,8 @@ int main(int argc, char **argv) {
               n++;
             }
           }
-        printf("%s  GPU %.2f ms, loop %.2f ms (offscreen)\n", spots[i].label, gpu * 1000 / n,
+        printf("%s  GPU %.2f ms, loop %.2f ms (offscreen)\n",
+               crown ? (i == 3 ? "Oak canopy" : "Pine canopy") : spots[i].label, gpu * 1000 / n,
                total * 1000 / n);
       }
       return 0;

@@ -13,8 +13,8 @@ buffer=14M
 if [[ "${1:-}" == "--motion" ]]; then
   shift
   mode=--motion-reel
-  version=2.7
-  title='Beneath the Canopy'
+  version=2.8
+  title='Leaf by Leaf'
   end=53
   fps=60
   maxrate=18M

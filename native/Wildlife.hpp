@@ -129,7 +129,10 @@ struct Wildlife {
       float cycle = d.phase + beat + run * remainderf(lead - beat, 1.f);
       cycle -= floorf(cycle);
       bool released = cycle > stance;
-      bool overdue = fore < -.33f || fabsf(lateral) > .17f;
+      // When turning back on itself a deer can leave a hind hoof
+      // ahead of its hip. Unload it before the pelvis crosses the foot.
+      bool overdue = fore < -.298f || fore > .327f || (fore > .225f && fabsf(d.turnRate) > 1.23f) ||
+                     fabsf(lateral) > .119f || side * lateral < -.068f;
       bool settle = speed < .04f && d.pivot < .05f && simd_length(error) > .179f;
       f.age += dt;
       if (!f.raised &&
@@ -154,7 +157,11 @@ struct Wildlife {
         if (u < .91f) {
           float yaw = d.heading + clamp(d.turnRate * remain, -.45f, .45f);
           float ahead = std::min(.292f, speed * .5f * stance / std::max(.64f, cadence));
-          V2 target = footSite(d, rear, side, yaw, ahead + remain * speed, d.walk);
+          ahead *= 1.f - .57f * smooth(1.f, 3.7f, fabsf(d.turnRate));
+          // Follow the turn along a curved path. The body advances along
+          // the mean tangent, whereas the hoof lands facing the new heading.
+          V2 target = footSite(d, rear, side, yaw, ahead, d.walk) +
+                      direction(.5f * (yaw + d.heading)) * (d.size * remain * speed);
           float follow = f.age == 0 ? 1.f : 1.f - expf(-dt * 41.f * (1.f - smooth(.66f, .91f, u)));
           f.target += (target - f.target) * follow;
           f.yaw = yaw;
@@ -164,6 +171,17 @@ struct Wildlife {
         f.heading = f.startYaw + turn(f.yaw - f.startYaw) * blend;
         float arc = std::max(0.f, sinf(.5f * tau * u));
         f.lift = f.amplitude * arc * sqrtf(arc);
+        // Only steer the foot in mid-air. Keep it on its own side of
+        // the body during tight turns and ease into the locked contact.
+        float air = smooth(.05f, .78f, arc);
+        V2 excursion = (f.point - neutral) / d.size;
+        float out = side * simd_dot(excursion, across), reach = simd_dot(excursion, facing);
+        float limit = out < 0 ? .053f : .107f;
+        float slack = std::max(0.f, fabsf(reach) - .25f);
+        float shorten = slack - .104f * tanhf(slack / .104f);
+        f.point +=
+            d.size * air *
+            (across * (side * (limit * tanhf(out / limit) - out)) - facing * copysignf(shorten, reach));
         if (u >= 1.f) {
           f.age = 0;
           f.raised = false;
@@ -583,14 +601,19 @@ struct Wildlife {
       for (auto &p : ring) {
         center += p.p;
         colour += p.colour;
-        normal += p.sum;
       }
-      auto a = at(center / float(N), norm(normal), colour / float(N), 12);
+      // The normal of a sealed end follows the winding of the closing
+      // loop. Averaging outward side normals reverses flared coronets.
+      center /= float(N);
+      for (int j = 0; j < N; j++)
+        normal += simd_cross(ring[j].p - center, ring[(j + 1) % N].p - center);
+      normal = norm(normal) * (reverse ? -1.f : 1.f);
+      auto a = at(center, normal, colour / float(N), 12);
       a.pos.w = ring[0].u;
       a.normal.w = .01f;
       for (int j = 0; j < N; j++) {
         auto &p = ring[j], &q = ring[(j + 1) % N];
-        auto b = at(p.p, norm(p.sum), p.colour, 12), c = at(q.p, norm(q.sum), q.colour, 12);
+        auto b = at(p.p, normal, p.colour, 12), c = at(q.p, normal, q.colour, 12);
         b.pos.w = c.pos.w = a.pos.w;
         b.normal.w = c.normal.w = .01f;
         if (reverse)
@@ -602,9 +625,12 @@ struct Wildlife {
     void barrelShape(Barrel &barrel, const Section (&shape)[14], const Deer &d) {
       auto ring = shape;
       V2 facing = direction(d.heading);
-      float pressBySide[2], reachBySide[2];
+      float pressBySide[2], reachBySide[2], hipBySide[2];
       for (int side = 0; side < 2; side++) {
         auto &hoof = d.feet[side * 2];
+        auto &hind = d.feet[side * 2 + 1];
+        float protract = d.posed ? simd_dot(hind.point - d.pos, facing) / d.size + .433f : 0.f;
+        hipBySide[side] = .044f + .026f * tanhf((protract + .56f * hind.lift) / .215f);
         pressBySide[side] = 1.f - smooth(.001f, .15f, hoof.lift);
         reachBySide[side] =
             d.posed ? clamp(simd_dot(hoof.point - d.pos, facing) / d.size - .36f, -.36f, .36f) : 0.f;
@@ -643,6 +669,11 @@ struct Wildlife {
           }
           float scapula = smooth(.07f, .27f, x) * smooth(.50f, .26f, x) * smooth(.76f, .97f, p.y - d.rise);
           float travel = lerp(reachBySide[0], reachBySide[1], side);
+          // Carry the skin of the flank over the advancing thigh.
+          float hip = smooth(-.50f, -.238f, x) * smooth(.04f, -.241f, x);
+          p.x += hip * lerp(hipBySide[0], hipBySide[1], side);
+          float slide = smooth(-.059f, .142f, x) * smooth(.34f, .139f, x);
+          p.x -= slide * (.024f - .018f * tanhf(travel / .19f));
           p.x += scapula * (.012f - .084f * travel);
           p.z += outer * scapula * (.005f + .009f * press) * fabsf(r.y);
           V3 tint = marked(Pelt, station.colour, r.x, i / 26.f);
@@ -660,6 +691,11 @@ struct Wildlife {
       float terrain = land.y(sole.x, sole.y);
       V3 delta = {sole.x - d.pos.x, terrain - origin.y, sole.y - d.pos.y};
       V3 toe = V3{simd_dot(delta, forward), simd_dot(delta, up), simd_dot(delta, right)} / scale;
+      // Reserve clearance under the upper limb. As the body rises the
+      // hoof can tuck higher, without crushing the carpus into the elbow.
+      float ceiling = std::max(.034f, body + (rear ? .238f : .203f) - toe.y);
+      float excess = std::max(0.f, lift - ceiling);
+      lift -= excess - .066f * tanhf(excess / .066f);
       toe.y += .032f + lift;
       float offset = toe.x - (rear ? -.433f : .36f);
       float progress = f.raised ? f.age / f.duration : 0;
@@ -674,12 +710,21 @@ struct Wildlife {
       // moves forward as the hind hoof tucks, opposite to the carpus.
       V3 elbow = joint + V3{(rear ? .107f : -.052f) + offset * .24f + tuck * (rear ? .20f : -.045f),
                             (rear ? -.286f : -.308f) + .056f * lift, s * .023f + lateral * .16f};
-      elbow.z = s * clamp(s * elbow.z, .091f, .156f);
+      // The stifle stays under the pelvis and the elbow under the
+      // scapula. The shoulder blade can still slide along the thorax.
+      float neutral = rear ? -.309f : .299f;
+      float reach = rear ? .114f : .084f;
+      elbow.x = neutral + reach * tanhf((elbow.x - neutral) / reach);
+      elbow.z = s * (.12f + .026f * tanhf((s * elbow.z - .12f) / .026f));
       V3 axis = ankle - elbow;
       float len = std::max(.01f, simd_length(axis));
       float slack = sq(rear ? .27f : .214f) - sq(.5f * len);
       // A soft extension limit keeps the bend continuous at full reach.
       float height = sqrtf(.00039f + .5f * (slack + sqrtf(slack * slack + .000013f)));
+      // A continuous angular stop limits the curvature of the inside
+      // tendon. The falloff begins before the two bones touch.
+      float bend = .494f * len;
+      height -= .5f * ((height - bend) + sqrtf(sq(height - bend) + .00044f));
       V3 mid = between(elbow, ankle, rear ? .54f : .51f) +
                V3{-axis.y, axis.x, 0} * ((rear ? -1.f : 1.f) * height / len);
       mid.x += rear ? -.024f : -.011f;
@@ -689,8 +734,10 @@ struct Wildlife {
       V3 forearm = between(elbow, mid, .29f) + V3{rear ? -.009f : .004f, 0, .003f * s};
       // Rounded carpus, hock and fetlock. Sweeping cross sections along
       // the arcs keeps the inside of each bend from turning inside out.
-      V3 in = mid + norm(forearm - mid) * .074f, out = mid + norm(ankle - mid) * .074f;
-      V3 heel = ankle + norm(mid - ankle) * .036f, cuff = between(ankle, toe, .39f);
+      float lower = simd_distance(ankle, mid);
+      float arc = std::min(.089f, std::min(.67f * simd_distance(forearm, mid), .429f * lower));
+      V3 in = mid + norm(forearm - mid) * arc, out = mid + norm(ankle - mid) * arc;
+      V3 heel = ankle + norm(mid - ankle) * std::min(.052f, .244f * lower), cuff = between(ankle, toe, .51f);
       auto hinge = [&](V3 a, V3 pivot, V3 b, float t) {
         return between(between(a, pivot, t), between(pivot, b, t), t);
       };
@@ -721,13 +768,29 @@ struct Wildlife {
       constexpr int upper = 6, sections = sizeof(stations) / sizeof(Section);
       HidePoint leg[upper + sections][rimSize];
       HidePoint *join[rimSize];
+      V3 border[rimSize];
       V3 depth[sections];
       for (int k = 0; k < sections; k++) {
         V3 a = stations[std::max(0, k - 1)].p, b = stations[std::min(k + 1, sections - 1)].p;
         depth[k] = norm(V3{a.y - b.y, b.x - a.x, 0});
       }
-      depth[0] = norm(blend(V3{1, 0, 0}, depth[0], .42f));
-      depth[1] = norm(blend(depth[0], depth[1], .64f));
+      // Keep the inside and outside tendon profiles monotone along
+      // every bone interval. Limit a bend by spreading its correction
+      // over the adjacent cross sections, never by moving the hoof.
+      depth[0] = norm(blend(V3{1, 0, 0}, depth[0], .72f));
+      for (int k = 0; k < sections; k++)
+        depth[k] *= stations[k].depth;
+      for (int pass = 0; pass < 3; pass++) {
+        for (int k = 0; k < sections - 1; k++) {
+          V3 segment = stations[k + 1].p - stations[k].p;
+          segment.z = 0;
+          float l2 = std::max(simd_length_squared(segment), 1.e-9f);
+          float travel = simd_dot(depth[k + 1] - depth[k], segment) / l2;
+          V3 correction = segment * .5f * (travel - clamp(travel, -.59f, .59f));
+          depth[k] += correction;
+          depth[k + 1] -= correction;
+        }
+      }
       for (int j = 0; j < rimSize; j++) {
         int q = s > 0 ? j : (rimSize - j) % rimSize;
         int width = bottomEdge - topEdge;
@@ -736,6 +799,9 @@ struct Wildlife {
         int b = (rear ? hindBase : foreBase) + col;
         int angle = topEdge + row;
         auto &rim = barrel[b][s > 0 ? angle : 24 - angle];
+        int di = col == 0 ? -1 : col == span ? 1 : 0;
+        int dj = row == 0 ? -1 : row == width ? 1 : 0;
+        border[j] = barrel[b + di][s > 0 ? angle + dj : 24 - angle - dj].p;
         join[j] = &rim;
         leg[0][j] = rim;
         leg[0][j].u = 1.f;
@@ -748,7 +814,7 @@ struct Wildlife {
           auto &station = stations[k];
           float tendon = (k >= 9 && k <= 14) ? smooth(-.08f, -.87f, x) : 0.f;
           float cleft = 1.f - .18f * tendon * (.69f + .31f * load);
-          V3 p = station.p + depth[k] * (x * station.depth) + V3{0, 0, z * station.width * cleft};
+          V3 p = station.p + depth[k] * x + V3{0, 0, z * station.width * cleft};
           V3 colour = station.colour * (1.f - .18f * tendon + .067f * outside);
           leg[upper + k][j] = {p, colour, {}, 0};
         }
@@ -778,13 +844,16 @@ struct Wildlife {
         }
       }
       // Relax the sleeve as a sheet, easing the fold at the groin.
-      for (int iter = 0; iter < 4; iter++) {
+      for (int iter = 0; iter < 5; iter++) {
         V3 row[rimSize];
-        for (int k = 1; k <= upper + 1; k++) {
+        for (int k = 1; k <= upper + 2; k++) {
           for (int j = 0; j < rimSize; j++) {
             V3 adjacent = leg[k][(j + rimSize - 1) % rimSize].p + leg[k][(j + 1) % rimSize].p;
             V3 axial = leg[k - 1][j].p + leg[k + 1][j].p;
-            row[j] = blend(leg[k][j].p, .25f * (adjacent + axial), k == 1 ? .73f : .33f);
+            row[j] = blend(leg[k][j].p, .25f * (adjacent + axial),
+                           k == 1           ? .73f
+                           : k >= upper - 1 ? .78f
+                                            : .39f);
           }
           for (int j = 0; j < rimSize; j++)
             leg[k][j].p = row[j];
@@ -801,6 +870,13 @@ struct Wildlife {
         float inner = smooth(.692f, .592f, root.p.y - body);
         root.p = blend(root.p, .5f * (a + b), .27f);
         root.p = blend(root.p, leg[1][j].p, .24f + .11f * inner);
+        // Round the transition on both sides of the socket. The strip
+        // outside the limb provides the missing proximal tangent.
+        float bias = smooth(.926f, .79f, root.p.y - body);
+        V3 bridge = between(border[j], leg[2][j].p, .56f);
+        root.p = blend(root.p, bridge, .26f + .34f * bias);
+        leg[1][j].p = blend(leg[1][j].p, between(root.p, leg[2][j].p, .5f), .76f);
+        leg[2][j].p = blend(leg[2][j].p, between(root.p, leg[3][j].p, .667f), .31f);
         join[j]->p = root.p;
         root.sum *= .45f;
         for (int k = 1; k < upper + sections; k++) {
@@ -903,8 +979,9 @@ struct Wildlife {
       float bulk = id == 0 ? 1.f : .92f;
       V3 mane = blend(coat, V3{.061, .049, .043}, .32f);
       // The neck begins inside the shoulder instead of on top of it.
-      skin({{base - V3{.159f, .055f, 0}, .079f, .079f, coat},
-            {base - V3{.056f, .032f, 0}, .157f, .136f, coat},
+      V3 rootAxis = norm(neck - base);
+      skin({{base - rootAxis * .110f, .079f, .079f, coat},
+            {base - rootAxis * .024f, .157f, .136f, coat},
             {between(base, neck, .23f), .174f * bulk, .14f * bulk, coat},
             {between(base, neck, .57f), .162f * bulk, .126f * bulk, coat * .92f},
             {neck, .138f * bulk, .108f * bulk, mane},
@@ -912,7 +989,9 @@ struct Wildlife {
             {between(neck, top, .61f), .113f * bulk, .084f * bulk, mane},
             {between(neck, top, .87f), .097f * bulk, .077f * bulk, coat * .79f},
             {top, .088f, .072f, coat * .84f},
-            {top + front * .047f, .041f, .047f, deep}},
+            // Finish inside the cranium along the spine. Turning the
+            // last ring towards the nose kinks the nape on a head lift.
+            {top + norm(top - neck) * .039f, .041f, .047f, deep}},
            24, Bib, neckSide);
       auto pt = [&](float x, float y, float z) {
         return top + front * (x * .902f) + up * (y * .923f) + side * (z * .935f);
