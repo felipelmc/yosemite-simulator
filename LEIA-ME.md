@@ -4,7 +4,7 @@
 
 [![Prévia do simulador com o Half Dome ao entardecer, o passeio de bicicleta, os veados e a queda de Vernal Fall](capturas/v2.9.1/preview.webp)](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.1/Yosemite-2.9.1.mp4)
 
-Quando fui à Califórnia, nevou tanto que não consegui visitar Yosemite. Fiz este simulador para poder explorar o vale no meu ritmo.
+Quando fui à Califórnia, nevou tanto que não consegui visitar Yosemite. Então pedi à Astra que criasse este simulador para eu poder explorar o vale no meu ritmo.
 
 **Yosemite Simulator 2.9.1** é um jogo em primeira pessoa para Mac. Você escolhe o caminho, pode sair da trilha, pedalar pelo vale e parar para fotografar. O aplicativo funciona offline e tem interface em português.
 

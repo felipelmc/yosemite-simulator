@@ -4,7 +4,7 @@
 
 [![Yosemite Simulator preview featuring Half Dome at sunset, a bike ride, mule deer and Vernal Fall](capturas/v2.9.1/preview.webp)](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.1/Yosemite-2.9.1.mp4)
 
-When I went to California, heavy snow kept me from visiting Yosemite. I kept wondering what it would feel like to stand under those cliffs, hear the falls and walk into the trees. So I built a way in.
+When I went to California, heavy snow kept me from visiting Yosemite. I kept wondering what it would feel like to stand under those cliffs, hear the falls and walk into the trees. So I asked Astra to build me a way in.
 
 **Yosemite Simulator 2.9.1** is a first-person exploration game for Apple Silicon Macs. Walk off the trail, ride through Curry Village and stop wherever you like. The valley runs offline, with a Brazilian Portuguese interface.
 
