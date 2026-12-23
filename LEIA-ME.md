@@ -1,8 +1,8 @@
 # Yosemite Simulator
 
-[English](README.md) · [Baixar para Mac](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.1/Yosemite-2.9.1-macOS-arm64.zip) · [Assistir a At Forest Pace · 54 s · 60 fps](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.0/Yosemite-2.9.mp4)
+[English](README.md) · [Baixar para Mac](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.1/Yosemite-2.9.1-macOS-arm64.zip) · [Trailer · 30 s · 720p](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.1/Yosemite-2.9.1-short.mp4) · [Demo · 54 s · 1080p60](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.1/Yosemite-2.9.1.mp4)
 
-[![Última luz do dia sobre o Merced, em Valley View](capturas/v2.9/merced.jpg)](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.0/Yosemite-2.9.mp4)
+[![Prévia do simulador com o Half Dome ao entardecer, o passeio de bicicleta, os veados e a queda de Vernal Fall](capturas/v2.9.1/preview.webp)](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.1/Yosemite-2.9.1.mp4)
 
 Quando fui à Califórnia, nevou tanto que não consegui visitar Yosemite. Fiz este simulador para poder explorar o vale no meu ritmo.
 
@@ -56,9 +56,9 @@ Descompacte o [arquivo para Mac](https://github.com/felipelmc/yosemite-simulator
 | --- | --- |
 | ![Veado-mula com os quatro cascos no ar](capturas/v2.9/deer-run.jpg) | ![Urso de pelagem canela correndo na margem do Merced](capturas/v2.9/bear-walk.jpg) |
 
-[Ver os detalhes em meia velocidade · 24 s · sem áudio](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.0/Yosemite-2.9-details.mp4)
+[Ver os detalhes em meia velocidade · 24 s · sem áudio](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.1/Yosemite-2.9.1-details.mp4)
 
-Aos **12 segundos** do [vídeo](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.0/Yosemite-2.9.mp4), repare na ordem em que os veados reagem. O macho olha para onde vai virar, acelera e recolhe as patas traseiras para saltar. Aos **18 segundos**, a caminhada leva até a copa de um carvalho. Aos **24 segundos**, a bicicleta passa sob os pinheiros em uma tomada contínua. Aos **36 segundos**, observe o peso do urso de pelagem canela passar de uma pata para a outra. Aos **42 segundos**, siga o esquilo do tronco caído até a subida no pinheiro.
+Aos **12 segundos** do [vídeo](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.1/Yosemite-2.9.1.mp4), repare na ordem em que os veados reagem. O macho olha para onde vai virar, acelera e recolhe as patas traseiras para saltar. Aos **18 segundos**, a caminhada leva até a copa de um carvalho. Aos **24 segundos**, a bicicleta passa sob os pinheiros em uma tomada contínua. Aos **36 segundos**, observe o peso do urso de pelagem canela passar de uma pata para a outra. Aos **42 segundos**, siga o esquilo do tronco caído até a subida no pinheiro.
 
 ## Sobre a simulação
 

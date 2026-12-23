@@ -3,8 +3,8 @@
 # per output frame, and crop in source pixels without resampling.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-film="${1:-capturas/Yosemite-2.9.mp4}"
-out="${2:-capturas/Yosemite-2.9-details.mp4}"
+film="${1:-capturas/Yosemite-2.9.1.mp4}"
+out="${2:-capturas/Yosemite-2.9.1-details.mp4}"
 "${FFMPEG:-ffmpeg}" -loglevel error -y \
   -ss 13.5 -t 2.4 -i "$film" -ss 21.6 -t 2.4 -i "$film" \
   -ss 27.6 -t 2.4 -i "$film" -ss 33.6 -t 2.4 -i "$film" -ss 38.6 -t 2.4 -i "$film" \

@@ -1,8 +1,8 @@
 # Yosemite Simulator
 
-[Português](LEIA-ME.md) · [Download for Mac](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.1/Yosemite-2.9.1-macOS-arm64.zip) · [Watch At Forest Pace · 54 s · 60 fps](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.0/Yosemite-2.9.mp4)
+[Português](LEIA-ME.md) · [Download for Mac](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.1/Yosemite-2.9.1-macOS-arm64.zip) · [Short film · 30 s · 720p](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.1/Yosemite-2.9.1-short.mp4) · [At Forest Pace · 54 s · 1080p60](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.1/Yosemite-2.9.1.mp4)
 
-[![The last sunlight on El Capitan above the Merced River, rendered in Yosemite Simulator](capturas/v2.9/merced.jpg)](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.0/Yosemite-2.9.mp4)
+[![Yosemite Simulator preview featuring Half Dome at sunset, a bike ride, mule deer and Vernal Fall](capturas/v2.9.1/preview.webp)](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.1/Yosemite-2.9.1.mp4)
 
 When I went to California, heavy snow kept me from visiting Yosemite. I kept wondering what it would feel like to stand under those cliffs, hear the falls and walk into the trees. So I built a way in.
 
@@ -30,9 +30,9 @@ For the sound of the falls, follow the water upstream from **6** or jump to **9*
 | --- | --- |
 | ![Mule deer with all four hooves off the ground](capturas/v2.9/deer-run.jpg) | ![Cinnamon-colored black bear in a clearing near the Merced](capturas/v2.9/bear-walk.jpg) |
 
-[Watch the details at half speed · 24 s · silent](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.0/Yosemite-2.9-details.mp4)
+[Watch the details at half speed · 24 s · silent](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.1/Yosemite-2.9.1-details.mp4)
 
-At **0:12** in [the film](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.0/Yosemite-2.9.mp4), watch the herd scatter. The buck looks ahead of the turn, trots into the open and gathers its hind legs to bound. At **0:18**, walk toward an oak and look up into the branches. At **0:24**, ride under the pines in one continuous shot. At **0:36**, watch how the cinnamon bear shifts its weight over each planted paw as it picks up speed. At **0:42**, follow the squirrel from a fallen log to the bark of a pine.
+At **0:12** in [the film](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.1/Yosemite-2.9.1.mp4), watch the herd scatter. The buck looks ahead of the turn, trots into the open and gathers its hind legs to bound. At **0:18**, walk toward an oak and look up into the branches. At **0:24**, ride under the pines in one continuous shot. At **0:36**, watch how the cinnamon bear shifts its weight over each planted paw as it picks up speed. At **0:42**, follow the squirrel from a fallen log to the bark of a pine.
 
 ## Play
 

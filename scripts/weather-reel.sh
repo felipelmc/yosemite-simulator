@@ -13,7 +13,7 @@ buffer=14M
 if [[ "${1:-}" == "--motion" ]]; then
   shift
   mode=--motion-reel
-  version=2.9
+  version=2.9.1
   title='At Forest Pace'
   end=53
   fps=60
@@ -31,11 +31,21 @@ elif [[ "${1:-}" == "--living" ]]; then
   version=2.4
   title='A living valley'
 fi
+# Clean takes for the short edit, without titles or picture fades.
+clean=false
+if [[ "${1:-}" == "--clean" ]]; then
+  shift
+  clean=true
+  : "${1:?Specify the path for the clean take}"
+  maxrate=42M
+  buffer=64M
+fi
 out="${1:-capturas/Yosemite-$version.mp4}"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/yos-reel.XXXXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 hero="/System/Library/Fonts/Supplemental/Georgia.ttf"
 video="scale=in_range=full:out_range=tv:out_color_matrix=bt709,format=yuv420p"
+base="$video"
 caption() {
   video+=",drawtext=fontfile='$hero':text='$1':fontsize=$4:x=90:y=913:fontcolor=fff9ed:shadowcolor=black@0.75:shadowx=1:shadowy=2:alpha='clip((t-$2)*2,0,1)*clip(($3-t)*2,0,1)'"
 }
@@ -67,6 +77,7 @@ if [[ "$mode" != "--sierra-reel" && "$mode" != "--motion-reel" ]]; then
   caption 'Curry Village' 31.6 35 46
 fi
 video+=",fade=t=in:d=0.65,fade=t=out:st=$end:d=1"
+if "$clean"; then video="$base"; fi
 Yosemite.app/Contents/MacOS/Yosemite "$mode" "$tmp/levels.txt" | "$encoder" -y -loglevel error \
   -f rawvideo -pixel_format bgra -video_size 1920x1080 -framerate "$fps" -i pipe:0 -vf "$video" \
   -c:v libx264 -preset fast -crf 16 -maxrate "$maxrate" -bufsize "$buffer" -pix_fmt yuv420p \

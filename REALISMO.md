@@ -1,6 +1,6 @@
 # Como o vale ganha vida
 
-[Guia e controles](LEIA-ME.md) · [Vídeo de 54 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.0/Yosemite-2.9.mp4) · [Código nativo](native)
+[Guia e controles](LEIA-ME.md) · [Vídeo de 54 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.1/Yosemite-2.9.1.mp4) · [Código nativo](native)
 
 As imagens desta página foram capturadas no aplicativo para macOS. Os atalhos levam ao cenário de cada cena. O enquadramento, a luz e a posição dos animais dependem de quando você chega e para onde olha.
 
@@ -177,9 +177,11 @@ open "$out"
 
 O comando `--benchmark-ultra` mede o desempenho a 150% sem alterar as preferências do aplicativo. Use `--benchmark` para medir com a escala padrão de 124%.
 
-Para gravar o vídeo, execute `./scripts/weather-reel.sh --motion` com Node.js e FFmpeg com drawtext e libx264 instalados. O aplicativo renderiza nove cenas a 60 quadros por segundo em 1.920 × 1.080. A mixagem estéreo usa o vento, a orientação, a proximidade da água, os passos e a velocidade da bicicleta registrados em cada quadro.
+Para gravar o vídeo, execute `./scripts/weather-reel.sh --motion` com Node.js e FFmpeg com drawtext e libx264 instalados. O aplicativo avança a simulação em passos de 1/60 s e renderiza nove cenas em 1.920 × 1.080. Os 60 fps do arquivo indicam a cadência do vídeo. As medições de desempenho do jogo estão na seção de testes acima. A mixagem estéreo usa o vento, a orientação, a proximidade da água, os passos e a velocidade da bicicleta registrados em cada quadro.
 
-Com o vídeo gravado, execute `./scripts/motion-study.sh` para gerar o [estudo de movimento de 24 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.0/Yosemite-2.9-details.mp4). O corte mostra cinco trechos ampliados sem áudio. Exibe cada quadro original por 1/30 s, em meia velocidade, sem interpolação.
+Com o vídeo gravado, execute `./scripts/motion-study.sh` para gerar o [estudo de movimento de 24 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.1/Yosemite-2.9.1-details.mp4). O corte mostra cinco trechos ampliados sem áudio. Exibe cada quadro original por 1/30 s, em meia velocidade, sem interpolação.
+
+Para gerar o [corte de 30 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.1/Yosemite-2.9.1-short.mp4), execute `./scripts/short-film.sh`. O script grava as cenas sem legendas, combina dez planos e faz a transição do som ambiente entre eles. A exportação em duas passagens gera um MP4 em 720p a 30 fps com áudio estéreo. Para criar a prévia animada do GitHub a partir desse arquivo, execute `./scripts/film-preview.sh` com um FFmpeg que inclua o codificador `libwebp_anim`.
 
 ### Referências de criação
 
