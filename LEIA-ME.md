@@ -1,12 +1,22 @@
 # Yosemite Simulator
 
-[English](README.md) · [Baixar para macOS](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.2.0/Yosemite-2.2-macOS-arm64.zip) · [Vento e água em 36 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.2.0/Yosemite-2.2.mp4) · [Passeio pelo vale em 54 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.1.0/Yosemite-Simulator.mp4)
+[English](README.md) · [Baixar para macOS](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.3.0/Yosemite-2.3-macOS-arm64.zip) · [Comparar as versões](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.3.0/Yosemite-2.3.html) · [Luz no vale em 36 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.3.0/Yosemite-2.3.mp4) · [Passeio pelo vale em 54 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.1.0/Yosemite-Simulator.mp4)
 
-![Vista de Tunnel View](capturas/v2.1/tunnel-view.jpg)
+![Vernal Fall e os degraus de granito](capturas/v2.3/place5.jpg)
 
 Quando fui à Califórnia, nevou tanto que não consegui visitar Yosemite. Fiz este simulador para poder explorar o vale no meu ritmo.
 
-## Vento e água na versão 2.2
+## O que mudou na versão 2.3
+
+[Baixe a comparação interativa](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.3.0/Yosemite-2.3.html) e abra o arquivo no navegador. Arraste a divisória para ver oito enquadramentos idênticos nas versões 2.2 e 2.3. As imagens vêm do aplicativo nativo. A comparação funciona offline.
+
+- Em **2**, observe os arbustos na margem oposta e o reflexo das árvores nas bordas da imagem.
+- Em **6**, siga pelos degraus de granito. A água se divide em canais, e a espuma se forma em volta das pedras.
+- Em **8**, alterne entre dia e entardecer. As cabanas ganharam venezianas, cortinas e objetos nas varandas.
+
+![Curry Village vista da bicicleta](capturas/v2.3/camp.jpg)
+
+## Vento e água
 
 Em **3**, olhe para o capim e espere passar uma rajada. O som acompanha o vento que dobra as hastes e alcança as copas. Em **5**, siga em frente até a margem e olhe para baixo. A água se abre em círculos a cada passada.
 

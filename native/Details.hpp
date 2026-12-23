@@ -7,6 +7,7 @@ struct DetailVertex {
 };
 struct Details {
   vector<DetailVertex> vertices;
+  vector<Stone> obstructions;
   V3 origin{0, 0, 0};
   float side = 1;
   void tri(V3 a, V3 b, V3 c, V4 tint) {
@@ -47,6 +48,45 @@ struct Details {
   // Short, uneven runs of granite on the steep part of the Mist Trail.
   void steps(const Land &land) {
     auto center = [](float x) { return 10632.f - 17.f * smooth(18107, 18155, x); };
+    // Jointed granite outcrops on the uphill side. Their bases extend into
+    // the bank. Leave the entire walking corridor and the river unobstructed.
+    for (int i = 0; i < 215; ++i) {
+      float x = 18101 + hash(i, 56) * 104;
+      float upper = hash(i, 92);
+      float z = center(x) - 5.9f - upper * upper * 32.f;
+      float y = land.y(x, z);
+      float group = noise(x * .073f, z * .11f);
+      if (group < .26f || land.grade(x, z) < .42f)
+        continue;
+      float scale = (.68f + group) * (.33f + hash(i, 90) * 1.44f) * (1 + upper * upper * 1.86f);
+      float angle = -.33f + .23f * hash(i, 49);
+      float height = scale * (.68f + 1.3f * hash(i, 88));
+      float w = scale * (.69f + hash(i, 47) * .78f), depth = scale * .67f;
+      // Several overlapping discs approximate the elongated blocks for walking.
+      for (float side : {-.59f, 0.f, .59f})
+        obstructions.push_back(
+            {x + side * w * cosf(angle), z + side * w * sinf(angle), std::min(w * .86f, depth)});
+      float grey = .62f + .52f * hash(i, 75);
+      V4 shade = {grey, grey * .99f, grey * .98f, 11};
+      V3 ring[4][8];
+      for (int k = 0; k < 4; k++)
+        for (int j = 0; j < 8; j++) {
+          float a = (j + .5f) * .785398f;
+          float b = 1.f - .18f * (k == 0) - .28f * (k == 3) + hash(i, j, k + 301) * .12f;
+          float dx = w * b * clamp(cosf(a) * 1.72f, -1.f, 1.f);
+          float dz = depth * b * clamp(sinf(a) * 1.68f, -1.f, 1.f);
+          float rise = k == 0 ? -1.8f : k == 1 ? -.11f : k == 2 ? .59f : 1.f;
+          ring[k][j] = {x + dx * cosf(angle) - dz * sinf(angle) + rise * scale * .17f,
+                        y + height * (rise + .26f * hash(j, i, k)) - .41f * dz,
+                        z + dx * sinf(angle) + dz * cosf(angle) - .17f * rise * scale};
+        }
+      for (int j = 0; j < 8; j++) {
+        int b = (j + 1) % 8;
+        tri({x + .17f * scale, y + height * 1.17f, z - .17f * scale}, ring[3][j], ring[3][b], shade);
+        for (int k = 0; k < 3; k++)
+          panel(ring[k][j], ring[k][b], ring[k + 1][b], ring[k + 1][j], shade);
+      }
+    }
     for (int i = 0; i < 66; ++i) {
       if ((i > 11 && i < 17) || (i > 40 && i < 47))
         continue;
@@ -54,15 +94,15 @@ struct Details {
       float middle = x + .295f;
       float z = center(middle);
       float h = land.y(x + .46f, center(x + .46f)) + .07f;
-      float half = .78f + .32f * hash(i, 79);
+      float half = .67f + .47f * hash(i, 79);
       float shade = .85f + .35f * hash(i, 293);
       V4 color = {shade, shade * .95f, shade * .87f, 7};
       V3 rim[8];
-      float notch = hash(i, 389) * .09f;
+      float notch = hash(i, 389) * .135f;
       for (int j = 0; j < 8; j++) {
         float a = j == 0 || j == 7 ? -.34f : j == 1 || j == 6 ? -.22f : j == 2 || j == 5 ? .22f : .33f;
         float b = (j < 4 ? -1.f : 1.f) * half * ((j == 0 || j == 3 || j == 4 || j == 7) ? .82f : 1);
-        rim[j] = {middle + a + hash(i, j) * .028f, h + .026f * hash(i, j, 11) - notch * b * b,
+        rim[j] = {middle + a + hash(i, j) * .076f, h + .051f * hash(i, j, 11) - notch * b * b,
                   center(middle + a) + b};
       }
       for (int j = 0; j < 8; j++) {
@@ -73,38 +113,70 @@ struct Details {
       }
     }
   }
+  // Glazing recessed behind a timber casing. The glass carries its centre and a
+  // stable room seed so the shader can place the curtains behind the mullions.
+  void sash(V3 centre, float facing, float room, V4 timber) {
+    auto point = [&](float u, float v, float d) {
+      return centre + (facing ? V3{d * facing, v, u} : V3{u, v, -d});
+    };
+    auto piece = [&](float u, float v, float d, float w, float h, float thickness, V4 paint) {
+      box(point(u, v, d), facing ? V3{thickness, h, w} : V3{w, h, thickness}, paint);
+    };
+    V4 glass = {facing ? origin.z + centre.z * side : origin.x + centre.x, origin.y + centre.y, room, 3};
+    panel(point(-.68, -.61, .04), point(.68, -.61, .04), point(.68, .61, .04), point(-.68, .61, .04), glass);
+    for (float s : {-1.f, 1.f}) {
+      piece(s * .713f, 0, .072f, .097f, 1.37f, .17f, timber);
+      piece(0, s * .655f, .079f, 1.56f, .107f, .19f, timber);
+      piece(s * .22f, 0, .076f, .034f, 1.22f, .048f, timber);
+    }
+    piece(0, .104f, .09f, 1.36f, .043f, .09f, timber);
+    piece(0, -.71f, .10f, 1.64f, .071f, .38f, V4{.8, .77, .61, 1});
+    piece(0, .725f, .10f, 1.65f, .056f, .29f, V4{.23, .26, .26, 1});
+  }
   void village(const Land &land) {
-    V4 cedar = {.58, .48, .34, 1}, trim = {.22, .235, .18, 1}, panes = {.036, .062, .077, 3},
-       stone = {.74, .78, .79, 4};
+    V4 cedar = {.81, .74, .61, 1}, trim = {.28, .32, .24, 1}, stone = {.74, .78, .79, 4};
+    V4 iron = {.023, .026, .024, 6}, pine = {.18, .41, .32, 1};
     for (auto h : cabins) {
       float x = h.x, z = h.z, w = h.half, depth = h.canvas ? 2.76f : 3.3f, wall = h.canvas ? 2.02f : 2.83f;
       side = h.side;
       origin = {x, land.y(x, z) + .46f, z};
-      float ridge = wall + (h.canvas ? 1.28f : 1.97f);
-      float tint = hash(int(x), int(z)) * .48 + .74;
-      V4 wood = {.61f * tint, .45f * tint, .31f * tint, 1}, canvas = {.76, .68, .51, 2};
+      float seed = hash(int(x), int(z)), room = hash(int(x), int(z), 52);
+      float ridge = wall + (h.canvas ? 1.14f + .42f * seed : 1.62f + .79f * room);
+      float tint = .73f + .64f * seed;
+      V4 wood = seed > .69f ? V4{.46, .60, .54, 8} : V4{.77f * tint, .63f * tint, .51f * tint, 8};
+      float fade = .77f + .21f * room;
+      V4 canvas = {.76f * fade, .655f * fade, .49f * fade, 2};
+      V4 jamb = seed > .69f ? cedar : room < .5f ? pine : trim;
       V4 facade = h.canvas ? canvas : wood;
       if (h.canvas) {
         // Rolled canvas fly, lashings and raised deck on timber piers.
+        box({0, .206f, 0}, {2 * w + .042f, .41f, 2 * depth + .04f}, wood);
+        box({0, .44f, 0}, {2 * w + .084f, .082f, 2 * depth + .084f}, cedar);
+        for (float sign : {-1.f, 1.f}) {
+          for (int k = 1; k < 4; k++) {
+            float a = sign * (k * .57f + .17f);
+            box({a, 1.26f, -depth - .012f}, {.025f, 1.58f, .049f}, {.36, .31, .21, 2});
+          }
+          rod({sign * .63f, wall - .04f, -depth - .06f}, {sign * 1.08f, .47f, -depth - .09f}, .056f, canvas,
+              8, .76);
+          box({sign * (w - .22f), -.54f, -depth - 1.26f}, {.17f, 1.07f, .17f}, trim);
+        }
         rod({-.67f, 2.105f, -depth - .16f}, {.67f, 2.105f, -depth - .16f}, .103f, canvas, 14);
         for (float j : {-1.f, 1.f}) {
           rod({j * .49f, 2.105f, -depth - .16f}, {j * .53f, 2.105f, -depth - .16f}, .111f, trim, 10);
           for (float k : {-1.f, 1.f}) {
             box({j * (w - .23f), -.55f, k * (depth - .24f)}, {.21, 1.1, .21}, cedar);
-            rod({j * (w + .4f), wall - .17f, k * (depth + .34f)},
-                {j * (w + 1.21f), -.56f, k * (depth + .67f)}, .011f, trim, 4);
           }
         }
       } else {
-        // Recessed horizontal courses on the wood siding and a gable vent.
-        for (int i = 0; i < 15; i++) {
-          float k = .17f + i * .19f;
-          if (k > .68f && k < 2.31f)
-            continue;
-          box({0, k, -depth - .018f}, {2 * w, .032f, .054f}, trim);
-        }
+        box({0, wall + .71f, -depth - .025f}, {1.18f, .64f, .071f}, iron);
         for (int i = 0; i < 6; i++)
-          box({0, wall + .48f + i * .089f, -depth - .03f}, {1.13f, .064f, .078f}, trim);
+          box({0, wall + .48f + i * .089f, -depth - .075f}, {1.13f, .052f, .105f}, cedar);
+        box({0, wall + .008f, -depth - .05f}, {2 * w, .13f, .13f}, jamb);
+        for (int j = -6; j <= 6; j++) {
+          float u = j * .615f, height = (ridge - wall) * (1.f - fabsf(u) / w);
+          box({u, wall + height * .5f, -depth - .027f}, {.058f, height, .053f}, trim);
+        }
       }
       if (!h.canvas)
         box({0, -.98f, 0}, {2 * w - .06f, 1.8f, depth * 2 - .03f}, stone);
@@ -114,27 +186,71 @@ struct Details {
         float f = s * depth;
         tri({-w, wall, f}, {w, wall, f}, {0, ridge, f}, facade);
         box({s * (w - .06f), wall / 2, -depth}, {.18f, wall + .08f, .19f}, trim);
-        V4 roof = h.canvas ? V4{.88, .77, .58, 2} : V4{.14, .155, .128, 1};
+        V4 roof = h.canvas ? V4{.86f * fade, .774f * fade, .609f * fade, 2}
+                           : (seed < .46f ? V4{.088, .089, .076, 9} : V4{.107, .085, .063, 9});
         float over = w + .47f, eave = wall - .47f * (ridge - wall) / w;
-        panel({0, ridge, -depth - .62f}, {0, ridge, depth + .55f}, {s * over, eave, depth + .55f},
-              {s * over, eave, -depth - .62f}, roof);
-        for (auto at : {-depth - .62f, depth + .55f})
-          rod({0, ridge, at}, {s * over, eave, at}, .087, trim, 6);
-        rod({s * over, eave, depth + .55f}, {s * over, eave, -depth - .62f}, .073, trim, 6);
+        // Bow canvas gently between the ridge pole and the eaves.
+        auto fly = [&](float t, float d) {
+          return V3{s * over * t, lerp(ridge, eave, t) + (h.canvas ? .084f - .43f * t * (1.f - t) : 0), d};
+        };
+        int spans = h.canvas ? 6 : 1;
+        for (int j = 0; j < spans; j++) {
+          float u = float(j) / spans, v = float(j + 1) / spans;
+          panel(fly(u, -depth - .62f), fly(u, depth + .55f), fly(v, depth + .55f), fly(v, -depth - .62f),
+                roof);
+          for (float d : {-depth - .62f, depth + .55f})
+            rod(fly(u, d), fly(v, d), h.canvas ? .028f : .084f, h.canvas ? canvas : trim, 6);
+        }
+        rod({s * over, eave, depth + .55f}, {s * over, eave, -depth - .62f}, h.canvas ? .038f : .084f, trim,
+            6);
+        if (h.canvas) {
+          for (int k = 0; k <= 9; k++) {
+            float d = lerp(-depth - .62f, depth + .55f, k / 9.f);
+            float d2 = lerp(-depth - .62f, depth + .55f, (k + 1) / 9.f);
+            if (k < 9)
+              panel(fly(1, d), fly(1, d2), fly(1, d2) - V3{0, .119f, 0}, fly(1, d) - V3{0, .119f, 0}, canvas);
+            if (k % 3 == 0) {
+              float peg = s * (over + .86f);
+              float base = land.y(x + peg, z + side * d) - origin.y;
+              rod(fly(1, d), {peg, base + .054f, d}, .009f, trim, 4);
+              rod({peg + s * .04f, base - .12f, d}, {peg - s * .01f, base + .126f, d}, .024f, iron, 6);
+            }
+          }
+        } else {
+          for (int j = 0; j < 10; j++) {
+            float d = -depth - .2f + j * .78f;
+            rod({s * (w - .037f), wall - .12f, d}, {s * over, eave - .071f, d}, .079f, trim, 5);
+          }
+        }
         float off = s * w * .604f;
         if (!h.canvas) {
-          // Deep window recess, sill and four panes. The lanterns come on at dusk.
-          box({off, 1.52f, -depth - .056f}, {1.55f, 1.47f, .158f}, trim);
-          for (float u : {-1.f, 1.f})
-            for (float v : {-1.f, 1.f}) {
-              box({off + .335f * u, 1.52f + .31f * v, -depth - .142f}, {.62f, .567f, .034f}, panes);
-              box({s * (w + .023f), 1.57f + .34f * u, .38f * v}, {.085f, .62f, .68f}, panes);
+          sash({off, 1.52f, -depth}, 0, room, jamb);
+          sash({s * w, 1.51f, -.89f}, s, room, jamb);
+          if (seed > .34f)
+            sash({s * w, 1.51f, 1.59f}, s, seed, jamb);
+          for (float t : {-1.f, 1.f}) {
+            box({s * (w - .045f), wall / 2, t * depth}, {.22f, wall, .18f}, trim);
+            if (seed < .72f) {
+              box({s * (w + .049f), 1.51f, -.89f + t * .99f}, {.084f, 1.37f, .41f}, pine);
+              for (float a : {-.45f, .45f})
+                box({s * (w + .11f), 1.51f + a, -.89f + t * .99f}, {.041f, .08f, .419f}, trim);
             }
-          box({off, .77f, -depth - .156f}, {1.69f, .092f, .39f}, cedar);
+          }
           box({s * (w - .4f), 1.23f, -depth - 1.26f}, {.16f, 2.46f, .16f}, trim);
+          rod({s * (w - .4f), 1.77f, -depth - 1.26f}, {s * (w - 1.12f), 2.44f, -depth - 1.26f}, .084f, cedar,
+              5);
+          for (float at : {.98f, 2.41f})
+            box({s * at, 1.22f, -depth - 1.26f}, {.137f, 2.44f, .137f}, jamb);
           box({s * 2.43f, .81f, -depth - 1.26f}, {2.95f, .1f, .14f}, cedar);
-          for (int j = 0; j < 11; j++)
-            box({s * (.99f + j * .275f), .408f, -depth - 1.26f}, {.049f, .83f, .057f}, trim);
+          if (room > .6f) {
+            for (int i = 0; i < 2; i++)
+              for (float a : {.095f, .73f}) {
+                float u = .99f + i * 1.46f;
+                rod({s * u, a, -depth - 1.26f}, {s * (u + 1.46f), .825f - a, -depth - 1.26f}, .052f, trim, 4);
+              }
+          } else
+            for (int j = 0; j < 14; j++)
+              box({s * (.99f + j * .22f), .408f, -depth - 1.26f}, {.055f, .83f, .057f}, trim);
         } else {
           box({s * (w + .012f), 1.3f, 0}, {.09f, .72f, 1.3f}, trim);
           rod({s * (w + .067f), 1.69f, -.75f}, {s * (w + .067f), 1.69f, .75f}, .089f, canvas, 12);
@@ -145,25 +261,85 @@ struct Details {
         }
       }
       if (!h.canvas) {
-        box({0, 2.63f, -depth - .86f}, {w * 2 + .68f, .19f, 1.88f}, trim);
-        box({w * .55f, 3.16f, 1.5f}, {.84f, 4.14f, .95f}, stone);
-        box({w * .55f, 5.27f, 1.5f}, {1, .155f, 1.05f}, trim);
+        float e = w + .33f;
+        panel({-e, 2.91f, -depth + .01f}, {e, 2.91f, -depth + .01f}, {e, 2.48f, -depth - 1.84f},
+              {-e, 2.48f, -depth - 1.84f}, {.077, .082, .065, 9});
+        box({0, 2.43f, -depth - 1.83f}, {2 * e, .156f, .102f}, jamb);
+        box({0, 2.42f, -depth - 1.26f}, {2 * e, .181f, .156f}, cedar);
+        for (int i = -5; i <= 5; i++)
+          rod({i * .88f, 2.83f, -depth}, {i * .88f, 2.402f, -depth - 1.84f}, .067f, trim, 4);
+        float cx = w * (room > .43f ? -.57f : .57f);
+        box({cx, 3.16f, 1.5f}, {.84f, 4.14f, .95f}, stone);
+        box({cx, 5.27f, 1.5f}, {1, .155f, 1.05f}, trim);
+        rod({cx, 5.32f, 1.5f}, {cx, 5.59f, 1.5f}, .198f, iron);
+        rod({cx, 5.59f, 1.5f}, {cx, 5.64f, 1.5f}, .24f, iron);
       }
-      for (int j = 0; j < 4; j++)
-        box({0, -.14f - .15f * j, -depth - 1.62f - .29f * j}, {2, .19f, .32f}, cedar);
+      for (int j = 0; j < 4; j++) {
+        box({0, -.162f - .15f * j, -depth - 1.62f - .29f * j}, {1.95f, .16f, .295f}, trim);
+        box({0, -.113f - .15f * j, -depth - 1.64f - .29f * j}, {2.f, .054f, .305f}, cedar);
+      }
+      for (float s : {-1.f, 1.f}) {
+        box({s * .981f, .054f, -depth - 2.42f}, {.107f, 1.07f, .107f}, jamb);
+        if (h.canvas)
+          box({s * .981f, .414f, -depth - 1.345f}, {.11f, .828f, .11f}, jamb);
+        rod({s * .981f, .827f, -depth - 1.34f}, {s * .981f, .574f, -depth - 2.56f}, .047f, cedar, 7);
+      }
       box({0, 1.04f, -depth - .014f}, {1.27f, 2.14f, .134f}, cedar);
-      box({0, 1, -depth - .086f}, {1.07f, 2, .065f}, trim);
-      box({0, 1.47f, -depth - .133f}, {.82f, .8f, .038f}, panes);
-      box({.38f, .88f, -depth - .17f}, {.06f, .11f, .09f}, {.46, .31, .07, 0});
-      box({.91f, 1.82f, -depth - .14f}, {.15f, .24f, .21f}, {1, .83, .59, 5});
-      box({.91f, 1.975f, -depth - .14f}, {.22f, .064f, .27f}, trim);
-      // A picnic table facing the lane.
+      box({0, 1, -depth - .086f}, {1.07f, 2, .065f}, jamb);
+      box({0, 1.47f, -depth - .133f}, {.82f, .8f, .038f}, {x, origin.y + 1.47f, room, 3});
+      box({0, 1.47f, -depth - .16f}, {.035f, .80f, .04f}, trim);
+      box({0, 1.47f, -depth - .16f}, {.83f, .035f, .04f}, trim);
+      box({0, .48f, -depth - .15f}, {.85f, .76f, .045f}, wood);
+      box({.42f, .91f, -depth - .153f}, {.074f, .231f, .04f}, iron);
+      rod({.42f, .92f, -depth - .17f}, {.42f, .92f, -depth - .261f}, .037f, {.43, .24, .085, 0});
+      box({.95f, 1.815f, -depth - .138f}, {.17f, .254f, .16f}, {.53, .39, .21, 5});
+      box({.95f, 1.95f, -depth - .138f}, {.26f, .054f, .27f}, iron);
+      box({.95f, 1.687f, -depth - .138f}, {.196f, .038f, .195f}, iron);
+      for (float s : {-1.f, 1.f})
+        box({.95f + s * .081f, 1.815f, -depth - .224f}, {.014f, .256f, .014f}, iron);
+      // A few occupied porches, with canvas camp chairs and firewood.
+      if (room > .23f) {
+        float a = seed > .52f ? -1.57f : 1.57f;
+        V4 cloth = seed > .39f ? V4{.047, .156, .129, 2} : V4{.35, .124, .071, 2};
+        for (float s : {-.277f, .277f}) {
+          rod({a + s, .019f, -depth - .96f}, {a + s, .948f, -depth - .27f}, .021f, iron, 7);
+          rod({a + s, .019f, -depth - .34f}, {a + s, .49f, -depth - .89f}, .021f, iron, 7);
+        }
+        box({a, .46f, -depth - .661f}, {.576f, .042f, .51f}, cloth);
+        panel({a - .282f, .444f, -depth - .62f}, {a + .282f, .444f, -depth - .62f},
+              {a + .282f, .906f, -depth - .302f}, {a - .282f, .906f, -depth - .302f}, cloth);
+      }
+      if (!h.canvas && seed > .21f)
+        for (int j = 0; j < 3; j++)
+          for (int k = 0; k < 5 - j; k++) {
+            float u = 2.39f + j * .084f + .17f * k, v = .11f + j * .141f;
+            rod({u, v, -depth - .12f}, {u, v, -depth - .69f - .09f * hash(k, j)}, .087f, cedar, 7);
+          }
+      // Alternate food lockers and picnic tables along the path.
       origin = {x + w + 2.8f, land.y(x + w + 2.8f, z - side * 4), z - side * 4};
-      box({0, .77, 0}, {1.86, .082, .85}, cedar);
+      if (seed < .35f) {
+        V4 enamel = {.087, .066, .049, 6};
+        box({0, .397f, 0}, {1.14f, .9f, .77f}, enamel);
+        box({0, .849f, 0}, {1.19f, .049f, .82f}, iron);
+        box({0, .459f, -.396f}, {1.04f, .651f, .044f}, iron);
+        box({0, .462f, -.424f}, {.986f, .61f, .029f}, enamel);
+        box({.396f, .46f, -.448f}, {.087f, .22f, .038f}, iron);
+        box({-.289f, .58f, -.449f}, {.18f, .128f, .026f}, {.45, .38, .21, 6});
+        continue;
+      }
+      for (int b = -2; b <= 2; b++)
+        box({0, .77f, b * .171f}, {1.86f, .082f, .162f}, cedar);
       for (float s : {-1.f, 1.f}) {
         box({0, .468f, .7f * s}, {1.93, .08, .26}, cedar);
+        box({s * .67f, .404f, 0}, {.101f, .086f, 1.61f}, trim);
         for (float j : {-.67f, .67f})
           rod({j, .74f, .25f * s}, {j, -.16f, s * .659f}, .068, trim, 5);
+      }
+      if (room > .45f) {
+        box({.47f, 1.018f, 0}, {.58f, .41f, .42f}, {.26, .047, .022, 6});
+        box({.47f, 1.227f, 0}, {.609f, .07f, .457f}, {.68, .644, .57, 6});
+        rod({-.28f, .812f, 0}, {-.28f, 1.099f, 0}, .054f, {.028, .108, .086, 6});
+        rod({-.28f, 1.099f, 0}, {-.28f, 1.16f, 0}, .047f, iron);
       }
     }
   }
@@ -203,13 +379,29 @@ struct Details {
     }
     rod({-.161, -.198, .758}, {-.161, -.185, .758}, .005, black);
     rod({-.15, -.236, .738}, {-.127, -.236, .69}, .005, silver);
+    // Raised stem cap, clamping plate and four recessed bolt heads.
+    box({0, -.288, .764}, {.071, .041, .043}, black);
+    for (float x : {-.025f, .025f})
+      for (float t : {-.011f, .011f}) {
+        rod({x, -.288f + t, .74f}, {x, -.288f + t, .736f}, .0046, silver, 12);
+        rod({x, -.288f + t, .735f}, {x, -.288f + t, .734f}, .0027, black, 6);
+      }
+    rod({0, -.271, .767}, {0, -.26, .764}, .019, black, 24);
+    rod({0, -.26, .764}, {0, -.258, .764}, .007, silver, 6);
     V3 center = {0, -1.155, .947};
+    silver.w += 20;
+    rubber.w += 20;
     for (int i = 0; i < 64; i++) {
       auto rim = [&](int j, float r) {
         float a = j * M_PI / 32;
         return center + V3{0, r * cosf(a), r * sinf(a)};
       };
       rod(rim(i, .326), rim(i + 1, .326), .029, rubber);
+      for (float x : {-.012f, .012f}) {
+        auto a = rim(i, .351) + V3{x, 0, 0};
+        auto b = rim(i + 1, .351) + V3{.35f * x, 0, 0};
+        rod(a, a + (b - a) * .72f, .005, rubber, 5);
+      }
       rod(rim(i, .302), rim(i + 1, .302), .013, silver);
       if (i % 2 == 0)
         rod(center, rim(i, .3), .0013, silver, 4);

@@ -1,6 +1,25 @@
 # O que observar ao caminhar pelo vale
 
-[Assistir a Vento e água · 36 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.2.0/Yosemite-2.2.mp4) · [Controles do aplicativo](LEIA-ME.md)
+[Comparar oito vistas na versão 2.2 e na 2.3](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.3.0/Yosemite-2.3.html) · [Ver Luz no vale em 36 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.3.0/Yosemite-2.3.mp4) · [Vídeo da versão 2.2](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.2.0/Yosemite-2.2.mp4) · [Controles do aplicativo](LEIA-ME.md)
+
+## Revisão visual da versão 2.3
+
+Para comparar as cenas, executei a mesma sequência de capturas nos dois aplicativos. O [comparador](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.3.0/Yosemite-2.3.html) contém os arquivos JPEG originais. Baixe o HTML e abra no navegador. A divisória muda apenas a porção visível de cada imagem.
+
+[![Comparador com a versão 2.2 à esquerda e a 2.3 à direita](capturas/v2.3/comparacao.jpg)](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.3.0/Yosemite-2.3.html)
+
+| O que chamava a atenção nas imagens | O que mudou |
+| --- | --- |
+| Riscos pretos no meio dos troncos | A imagem usada nas árvores distantes incluía um segundo tronco. Agora a faixa central desaparece gradualmente onde a casca já tem volume. |
+| Árvores muito parecidas e margens quase vazias | A inclinação varia entre árvores. Parte dos galhos continua visível até 96 m. Os arbustos se distribuem em manchas conforme o solo, a proximidade da água e a sombra. |
+| Reflexo claro nas bordas do rio | A câmera de reflexo inclui uma margem adicional para a distorção das ondas. |
+| Uma cortina triangular em Vernal Fall | A água parte de trechos diferentes da borda. A altura da queda controla o tempo de voo, e a corrente carrega a espuma. O paredão ganhou blocos de granito e fendas. |
+| Construções repetidas, janelas chapadas e uma estrada uniforme | Há diferenças nos alpendres, nos painéis de madeira e nas cortinas. Na estrada, o solo está mais gasto na faixa de passagem e há pedrinhas nas bordas. |
+| Objetos que pareciam flutuar | A profundidade da imagem ajuda a estimar quanto as superfícies escondem a luz umas das outras. Isso escurece os pontos de contato entre pedras, plantas e chão. |
+
+![Troncos e sub-bosque](capturas/v2.3/woods.jpg)
+
+**O que continua aproximado.** As árvores à distância usam imagens sobre planos. A vegetação fina pode cintilar na caminhada. As fendas, os blocos e os degraus foram modelados para a cena. A água usa superfícies animadas e partículas. As cortinas simulam profundidade, e os chalés continuam sem interiores exploráveis.
 
 ## Espere uma rajada em El Capitan
 
@@ -46,25 +65,25 @@ A posição e o tamanho das pedras determinam sua malha. Os detalhes do chão se
 
 O teste `--continuity` compara pares de imagens de 1280 × 720 em 16 limites de região, com tempo e vento congelados. A medida é a maior porcentagem de pixels cuja variação no canal verde passa de 40 em 255 níveis.
 
-| Ensaio na versão 2.2 | Maior diferença |
-| --- | ---: |
-| A câmera se desloca 2 mm ao cruzar a borda | 1,111% |
-| A região muda e a câmera fica exatamente no mesmo lugar | 0,002% |
+| Diferença máxima | 2.2 | 2.3 |
+| --- | ---: | ---: |
+| A câmera se desloca 2 mm ao cruzar a borda | 1,111% | 1,962% |
+| A região muda e a câmera fica exatamente no mesmo lugar | 0,002% | 0,003% |
 
-O primeiro ensaio inclui o deslocamento aparente dos detalhes muito próximos. O segundo isola as mudanças na montagem do cenário. Nenhum dos ensaios mede a fluidez do jogo inteiro.
+O primeiro ensaio inclui o deslocamento aparente dos detalhes muito próximos. O segundo isola as mudanças na montagem do cenário. A maior diferença em movimento ocorreu na encosta, com um arbusto muito perto da câmera. O ajuste no contraste das bordas reduziu essa medição de 2,014% para 1,962%. Os limites de 2% em movimento e 0,5% com a câmera parada foram mantidos. Nenhum dos ensaios mede a fluidez do jogo inteiro.
 
 O teste `--benchmark` mede o tempo médio de GPU por quadro, após aquecimento, durante 120 quadros de cada cena. A execução local usou um Apple M4 Pro, com saída de 2560 × 1080 fora da tela e escala interna de 124%.
 
-| Cena | Tempo de GPU |
-| --- | ---: |
-| Tunnel View | 9,38 ms |
-| Valley View | 17,78 ms |
-| El Capitan | 9,95 ms |
-| Mirror Lake | 17,39 ms |
-| Glacier Point | 6,10 ms |
-| Mist Trail | 20,70 ms |
+| Cena | GPU na 2.2 | GPU na 2.3 |
+| --- | ---: | ---: |
+| Tunnel View | 9,38 ms | 9,27 ms |
+| Valley View | 17,78 ms | 17,47 ms |
+| El Capitan | 9,95 ms | 10,04 ms |
+| Mirror Lake | 17,39 ms | 17,20 ms |
+| Glacier Point | 6,10 ms | 5,80 ms |
+| Mist Trail | 20,70 ms | 23,37 ms |
 
-A água exige uma segunda vista para os reflexos. A taxa de quadros durante o jogo também depende da CPU, da resolução da janela e da tela. Se preferir mais fluidez perto da água, selecione **Nativa** nos ajustes.
+A maior diferença de custo foi na Mist Trail, cerca de 13% a mais por quadro. As pequenas diferenças nas demais cenas podem variar entre execuções. A água exige uma segunda vista para os reflexos. A taxa de quadros durante o jogo também depende da CPU, da resolução da janela e da tela. Se preferir mais fluidez perto da água, selecione **Nativa** nos ajustes.
 
 O teste `--elements` verifica o vento, a exposição aos respingos de frente e de costas, a opção de desligar as gotas e a entrada na água rasa. Salva imagens para conferir os efeitos de perto. [Comandos para repetir os testes](LEIA-ME.md#compilação-e-verificação).
 

@@ -67,7 +67,8 @@ struct Engine {
   Buffer grid = nil, indices = nil, forest = nil, cascades = nil;
   int ixCount = 0, waterCount = 0, dropCount = 0;
   Pipeline detail, detailShadow, mist, spray, lens, shaft, flakes;
-  Texture rays = nil;
+  Texture rays = nil, shade = nil;
+  Pipeline horizons;
   LensWater drops;
   double shadowTime = -1;
   Air conditions() const { return Air(land, player, time, weather); }
@@ -79,7 +80,8 @@ struct Engine {
     drops.step(dt, conditions(), player);
   }
   Batch village, bike, steps;
-  Batch local[11], model[4];
+  vector<Stone> outcrops;
+  Batch local[12], model[4];
   int lastX = -999, lastZ = -999, weather = 0;
   double time = 0;
   float quality = 1.24f;
@@ -102,7 +104,8 @@ struct Engine {
     shadePlant = pipeline(@"foliageVertex", @"shadowFragment", MTLPixelFormatInvalid);
     water = pipeline(@"landVertex", @"waterFragment", hdr, true);
     stream = pipeline(@"streamVertex", @"streamFragment", hdr, true);
-    shaft = pipeline(@"fullscreen", @"shaftFragment", MTLPixelFormatR16Float);
+    shaft = pipeline(@"fullscreen", @"shaftFragment", hdr, false, false);
+    horizons = pipeline(@"fullscreen", @"horizonFragment", MTLPixelFormatRG16Float, false, false);
     flakes = pipeline(@"snowVertex", @"snowFragment", hdr, true);
     spray = pipeline(@"sprayVertex", @"sprayFragment", hdr, true);
     lens = pipeline(@"beadVertex", @"beadFragment", finalFormat, true);
@@ -155,6 +158,7 @@ struct Engine {
     Details houses, rider;
     Details stone;
     stone.steps(land);
+    outcrops = std::move(stone.obstructions);
     steps = {buffer(stone.vertices), int(stone.vertices.size())};
     houses.village(land);
     rider.bike();
@@ -167,12 +171,13 @@ struct Engine {
     fprintf(stderr, "Metal %s · %zu trees · %d terrain triangles\n", gpu.name.UTF8String, land.trees.size(),
             ixCount / 3);
   }
-  Pipeline pipeline(NSString *v, NSString *p, MTLPixelFormat color = hdr, bool blend = false) {
+  Pipeline pipeline(NSString *v, NSString *p, MTLPixelFormat color = hdr, bool blend = false,
+                    bool depthAttached = true) {
     MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
     d.vertexFunction = [lib newFunctionWithName:v];
     d.fragmentFunction = [lib newFunctionWithName:p];
     d.colorAttachments[0].pixelFormat = color;
-    if (color != finalFormat && color != MTLPixelFormatR16Float)
+    if (color != finalFormat && depthAttached)
       d.depthAttachmentPixelFormat = zformat;
     if (blend) {
       auto a = d.colorAttachments[0];
@@ -277,18 +282,29 @@ struct Engine {
     for (auto &fall : falls) {
       float x = fall[0], z = fall[1], tx = fall[2], tz = fall[3], w = fall[4];
       float h = land.y(x, z), b = land.y(tx, tz), len = hypotf(tx - x, tz - z);
-      for (int layer = 0; layer < 3; layer++)
-        for (int j = 0; j < 112; j++)
-          for (int k = 0; k < 6; k++) {
-            float u = k == 0 || k == 1 || k == 4 ? 0 : 1, t = (j + (k == 1 || k == 4 || k == 5)) / 112.f;
-            float s = sqrtf(t), dx = lerp(x, tx, s), dz = lerp(z, tz, s), width = (u - .5f) * w * (2 + 2 * t);
-            float y = std::max(lerp(h, b, t), land.y(dx, dz) + 1);
-            dx += (tx - x) * s * layer * .052f;
-            dz += (tz - z) * s * layer * .052f;
-            width *= 1 + .22f * layer;
-            v.push_back(
-                {{dx + width * (tz - z) / len, y, dz - width * (tx - x) / len, 1}, {u, t, float(layer), 0}});
+      // Across the lip, neighbouring channels leave the rock with different
+      // horizontal speeds. Gravity acts along the squared flight time.
+      constexpr int strips = 26, steps = 84;
+      float duration = sqrtf(std::max(1.f, 2.f * (h - b) / 9.81f));
+      for (int layer = 0; layer < 2; layer++) {
+        auto vertex = [&](int i, int j) -> Drop {
+          float u = i / float(strips), s = j / float(steps), t = s * s;
+          float jet = noise(13.67f * u, x * .037f + .43f * layer) - .5f;
+          float spread = 1.f + .195f * layer + .16f * t;
+          float width = w * ((u - .5f) * 2.1f * spread + .036f * jet * s);
+          float projected = s * (1.f + layer * .074f + jet * .048f);
+          float dx = lerp(x, tx, projected), dz = lerp(z, tz, projected);
+          float y = std::max(lerp(h, b - .8f, t), land.y(lerp(x, tx, s), lerp(z, tz, s)) + 1);
+          return {{dx + width * (tz - z) / len, y, dz - width * (tx - x) / len, 1},
+                  {u, t, float(layer), duration}};
+        };
+        for (int j = 0; j < steps; ++j)
+          for (int i = 0; i < strips; ++i) {
+            auto a = vertex(i, j), c = vertex(i + 1, j);
+            auto d = vertex(i, j + 1), e = vertex(i + 1, j + 1);
+            v.insert(v.end(), {a, d, c, c, d, e});
           }
+      }
     }
     cascades = buffer(v);
     dropCount = v.size();
@@ -301,7 +317,7 @@ struct Engine {
     lastZ = cz;
     refresh = true;
     lightCenter = {float(cx), player.y, float(cz)};
-    vector<Instance> v[11];
+    vector<Instance> v[12];
     land.solid.clear();
     vector<uint8_t> shade(1024 * 1024);
     // Centimetre-scale ground occlusion. Only the stable core of each tuft contributes.
@@ -351,9 +367,10 @@ struct Engine {
         if (range > 149)
           continue;
         v[1].push_back(tree);
-        if (range > 65)
+        if (range > 105)
           continue;
-        land.solid.push_back({x, z, h * (.012f + .008f * tree.info.z)});
+        if (range <= 65)
+          land.solid.push_back({x, z, h * (.012f + .008f * tree.info.z)});
         // Tapered, terrain-following roots. All randomness belongs to the tree.
         if (h > 9 && range < 53) {
           float r = h * (.0116f + .008f * tree.info.z);
@@ -372,19 +389,60 @@ struct Engine {
         }
         float start = .12f + tree.info.w * .32f;
         for (int b = 0; b < 90; b++) {
+          if (range > 65 && b % 3 != 0)
+            continue;
           float u = b / 90.f, height = lerp(start, .99f, u);
           float length = h * (.08 + .11 * hash(k, b, 1)) * sqrtf(1 - u);
           float a = b * 2.4f + tree.info.x;
           for (int j = 0; j < 4; j++) {
+            bool persistent = (b % 3 == 0 && j % 2 == 0);
+            if (range > 65 && !persistent)
+              continue;
             float s = j * .22f, r = length * (1.04f - s * .5f);
             v[4].push_back(
                 {{x + s * length * cosf(a), y + height * h - s * .08f * length, z + s * length * sinf(a), r},
                  {a + (.33f - .66f * (j % 2)) * s, -.48f + .66f * hash(b, k, 6) + u * .23f,
-                  float(v[1].size() - 1), .72f + .58f * hash(k, b, 10)}});
+                  float(v[1].size() - 1), (persistent ? 2.f : 0.f) + .72f + .58f * hash(k, b, 10)}});
           }
         }
       }
     }
+    // Low vegetation bridges the foreground and the distant forest. The broad
+    // patches follow the soil, with denser stands along streams and in gaps.
+    for (int i = cx - 144; i < cx + 144; i += 2)
+      for (int j = cz - 144; j < cz + 144; j += 2) {
+        float x = i + hash(i, j, 305) * 2, z = j + hash(i, j, 301) * 2;
+        if (sq(x - cx) + sq(z - cz) > sq(143) || built(x, z))
+          continue;
+        auto g = land.sample(x, z);
+        if (g.h > 2350 || g.wet > .35f || g.path > .14f)
+          continue;
+        float patch = noise(x * .082f, z * .082f);
+        float canopy = shade[(512 + (j - cz) * 2) * 1024 + 512 + (i - cx) * 2] / 255.f;
+        float riparian = std::max({g.wet, land.sample(x + 3, z).wet, land.sample(x - 3, z).wet,
+                                   land.sample(x, z + 3).wet, land.sample(x, z - 3).wet});
+        float cover = std::min(1.f, .083f + .61f * canopy + .71f * riparian + .27f * patch);
+        if (hash(i, j, 398) > cover || patch < .43f - .24f * riparian || land.grade(x, z) > .84f)
+          continue;
+        float h = (.32f + .83f * patch) * (.43f + .98f * hash(i, j, 304)) * (1 + .16f * riparian);
+        for (int t = 0; t < stopCount; ++t) {
+          float near = sq(spots[t].x - x) + sq(spots[t].z - z);
+          if (near < 36)
+            h *= .53f + .47f * smooth(1.f, 36.f, near);
+        }
+        float gold = noise(x * .047f, z * .047f);
+        int count = 1 + int(hash(i, j, 348) * 3.4f);
+        for (int k = 0; k < count; k++) {
+          float yaw = hash(i, j, 312 + k) * 6.283f;
+          float px = x + k * .52f * cosf(yaw), pz = z + k * .52f * sinf(yaw);
+          auto a = land.sample(px, pz);
+          if (a.path > .17f || a.wet > .37f || built(px, pz))
+            continue;
+          float b = h * (1 - .20f * k);
+          v[11].push_back({{px, a.h - .10f * b, pz, b}, {yaw, gold, hash(i, j, 330 + k), patch}});
+          dab(px, pz, b * 1.09f, 164);
+        }
+      }
     for (int i = cx - 90; i < cx + 90; i += 2)
       for (int j = cz - 90; j < cz + 90; j += 2) {
         float x = i + hash(i, j) * 2, z = j + hash(i, j, 4) * 2;
@@ -421,6 +479,9 @@ struct Engine {
       }
     // Talus on both sides of Mist Trail. Keep the walking corridor clear.
     if (hypotf(cx - 18172, cz - 10615) < 115) {
+      for (const auto &rock : outcrops)
+        if (sq(rock.x - cx) + sq(rock.z - cz) < sq(30))
+          land.solid.push_back(rock);
       constexpr float ledge[][3] = {{18179, 10613.45f, 1.35f},    {18175.4f, 10618.35f, 1.8f},
                                     {18184, 10622.4f, 3.4f},      {18174.9f, 10618.7f, .79f},
                                     {18180.6f, 10611.65f, 1.13f}, {18171.3f, 10618.2f, 1.08f},
@@ -442,6 +503,25 @@ struct Engine {
         if (d > 51 || built(i, j) || land.grade(i, j) > .75f)
           continue;
         float tuft = noise(i * .169f, j * .169f), gold = noise(i * .069f, j * .069f);
+        // Gravel banks up beside the footpath, with only scattered stones
+        // remaining in the travelled strip. It never obstructs the walker.
+        if (d < 31) {
+          auto s = land.sample(i, j);
+          if (s.path > .02f || s.wet > .012f || (i > 18102 && i < 18184 && j > 10609 && j < 10643)) {
+            float edge = 1.f - smooth(.12f, .52f, fabsf(s.path - .41f));
+            int count = 1 + int((2 + 9 * edge) * hash(i, j, 1129));
+            for (int k = 0; k < count; k++) {
+              float x = i + hash(i, j, 1130 + 4 * k), z = j + hash(i, j, 1131 + 4 * k);
+              auto g = land.sample(x, z);
+              if (g.wet > .41f)
+                continue;
+              float size = (.012f + .056f * sq(hash(i, j, 1132 + 4 * k))) * (.58f + .72f * edge);
+              v[2].push_back({{x, g.h - size * .13f, z, size},
+                              {6.28f * hash(i, j, 1133 + 4 * k), .34f + .076f * hash(i, j, k + 1239),
+                               .58f + .23f * hash(i, j, k + 1298), hash(i, j, k + 1100)}});
+            }
+          }
+        }
         // Wood on the forest floor follows the local slope, kept clear of paths.
         if (d < 49 && hash(i, j, 800) < .061f &&
             shade[(512 + (j - cz) * 2) * 1024 + 512 + (i - cx) * 2] > 25) {
@@ -521,7 +601,7 @@ struct Engine {
       }
     tex[31] = data(1024, 1024, MTLPixelFormatR8Unorm, roots.data(), 1);
     tex[24] = data(1024, 1024, MTLPixelFormatR8Unorm, shade.data(), 1);
-    for (int i = 1; i < 11; i++)
+    for (int i = 1; i < 12; i++)
       local[i] = {buffer(v[i]), (int)v[i].size()};
   }
 
@@ -584,12 +664,12 @@ struct Engine {
     f.right = vec(right, focal / aspect);
     f.up = vec(up, focal);
     f.light = vec(sun, az);
-    f.sun = snow ? V4{.13, .135, .14, 1} : dusk ? V4{1.34, .65, .29, 1} : V4{1.10, 1.012, .86, 1};
+    f.sun = snow ? V4{.13, .135, .14, 1} : dusk ? V4{1.34, .65, .29, 1} : V4{1.82, 1.544, 1.184, 1};
     f.haze = snow   ? V4{.53, .60, .69, .00027}
              : dusk ? V4{.53, .36, .33, .000115}
                     : V4{.42, .55, .71, .000061};
     f.photo = {a.x, land.y(a.x, a.z) + 1.69f, a.z, a.anchor * rad};
-    f.exposure = {snow ? 1.53f : dusk ? .74f : 1.05f, float(dusk), float(snow), float(player.nearest)};
+    f.exposure = {snow ? 1.53f : dusk ? .74f : .91f, float(dusk), float(snow), float(player.nearest)};
     f.params = {0, plane, 0, cutoff[player.nearest]};
     // Keep the shadow grid on world-space texels when the scenery cell changes.
     auto shadowAxis = [&](V3 axis) {
@@ -643,6 +723,10 @@ struct Engine {
       f.eye.y = 2 * f.params.y - f.eye.y;
       f.forward.y *= -1;
       f.up.y *= -1;
+      f.right.y *= -1;
+      // Overscan keeps the reflected bank visible through the last ripple.
+      f.up.w *= .86f;
+      f.right.w *= .86f;
     }
     constants(enc, f);
     for (int i = 0; i <= 31; i++)
@@ -667,11 +751,19 @@ struct Engine {
     [enc setVertexBuffer:forest offset:0 atIndex:1];
     [enc setVertexBuffer:(local[1].count ? local[1].buf : forest) offset:0 atIndex:4];
     float sx = sinf(player.yaw), sz = -cosf(player.yaw);
+    // Bound the horizontal footprint of all four viewport rays, including
+    // bike roll, binocular zoom and the extra margin in the reflection pass.
+    float lateral =
+        fabsf((f.right.x * sz - f.right.z * sx) / f.right.w) + fabsf((f.up.x * sz - f.up.z * sx) / f.up.w);
+    float nearAxis = cosf(player.pitch) - fabsf((f.right.x * sx + f.right.z * sz) / f.right.w) -
+                     fabsf((f.up.x * sx + f.up.z * sz) / f.up.w);
+    float cellMargin = 139.f * hypotf(nearAxis, lateral); // 168 m square plus the widest crowns.
     for (auto &cell : visible) {
       float x = cell.x - player.x, z = cell.z - player.z, d2 = x * x + z * z;
       if (pass == 2 && d2 > sq(312))
         continue;
-      if (pass != 2 && d2 > sq(245) && fabsf(player.pitch) < .9f && x * sx + z * sz < -.29f * sqrtf(d2))
+      if (pass != 2 && nearAxis > 0 &&
+          fabsf(x * sz - z * sx) * nearAxis - (x * sx + z * sz) * lateral > cellMargin)
         continue;
       int n = cell.n;
       // Subsets end at the exact stable seed used by the shader. A cell
@@ -691,7 +783,7 @@ struct Engine {
             instanceCount:n];
     }
     const int lengths[] = {0, 6 * 16 * 5, 324, 12, 6};
-    for (kind = 1; kind <= 10; kind++) {
+    for (kind = 1; kind <= 11; kind++) {
       if (kind == 9)
         [enc setVertexBuffer:model[3].buf offset:0 atIndex:3];
       else if (kind >= 5 && kind <= 7)
@@ -708,11 +800,12 @@ struct Engine {
       [enc setFragmentBytes:&kind length:4 atIndex:2];
       [enc drawPrimitives:MTLPrimitiveTypeTriangle
               vertexStart:0
-              vertexCount:(kind == 10  ? 90
-                           : kind == 9 ? model[3].count
-                           : kind == 8 ? 48
-                           : kind >= 5 ? model[kind - 5].count
-                                       : lengths[kind])
+              vertexCount:(kind == 11   ? 72
+                           : kind == 10 ? 90
+                           : kind == 9  ? model[3].count
+                           : kind == 8  ? 48
+                           : kind >= 5  ? model[kind - 5].count
+                                        : lengths[kind])
             instanceCount:b.count];
     }
     if (hypotf(18142 - player.x, 10622 - player.z) < 340) {
@@ -779,7 +872,8 @@ struct Engine {
       reflectionZ = target(w / 2, h / 2, zformat);
       tex[18] = target(w, h, hdr);
       tex[19] = target(w, h, zformat);
-      rays = target(std::max(1, w / 4), std::max(1, h / 4), MTLPixelFormatR16Float);
+      rays = target(std::max(1, w / 4), std::max(1, h / 4), hdr);
+      shade = target(std::max(1, w / 2), std::max(1, h / 2), MTLPixelFormatRG16Float);
     }
     if (updateCells)
       scatter();
@@ -795,10 +889,17 @@ struct Engine {
     if (f.anchor.w > .5)
       scene(cmd, f, tex[17], reflectionZ, 1);
     scene(cmd, f, tex[18], tex[19], 0);
+    auto contact = begin(cmd, shade, nil);
+    constants(contact, f);
+    [contact setRenderPipelineState:horizons];
+    [contact setFragmentTexture:tex[19] atIndex:19];
+    [contact drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [contact endEncoding];
     auto light = begin(cmd, rays, nil);
     constants(light, f);
     [light setRenderPipelineState:shaft];
     [light setFragmentTexture:tex[3] atIndex:3];
+    [light setFragmentTexture:tex[18] atIndex:18];
     [light setFragmentTexture:tex[16] atIndex:16];
     [light setFragmentTexture:tex[19] atIndex:19];
     [light setFragmentTexture:tex[24] atIndex:24];
@@ -806,6 +907,7 @@ struct Engine {
     [light endEncoding];
     auto enc = begin(cmd, output, nil);
     [enc setFragmentTexture:rays atIndex:20];
+    [enc setFragmentTexture:shade atIndex:21];
     constants(enc, f);
     [enc setRenderPipelineState:post];
     [enc setFragmentTexture:tex[18] atIndex:18];
