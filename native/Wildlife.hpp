@@ -527,9 +527,133 @@ struct Wildlife {
       V3 w = origin + rotate({x, 0, z}) * scale;
       return (land.y(w.x, w.z) - w.y) / (scale * up.y);
     }
-    // The offset between shoulder, elbow and carpus differs from the
-    // offset between hip, stifle and hock. The hoof stays put during stance.
-    void limb(const Land &land, const Deer &d, V3 coat, float s, bool rear, float, float, float body) {
+    // Torso and legs form one hide. Four windows in the rib and pelvic
+    // girdles share an edge loop with the adjoining limb. The normal at
+    // every point on a loop sees faces on both sides of the connection.
+    struct HidePoint {
+      V3 p, colour, sum;
+      float u;
+    };
+    using Barrel = HidePoint[27][24];
+    static constexpr int foreBase = 16, hindBase = 2, span = 7, topEdge = 4, bottomEdge = 10;
+    static constexpr int rimSize = 2 * (span + bottomEdge - topEdge);
+    static bool socket(int i, int j) {
+      int angle = j < 12 ? j : 23 - j;
+      return angle >= topEdge && angle < bottomEdge &&
+             ((i >= hindBase && i < hindBase + span) || (i >= foreBase && i < foreBase + span));
+    }
+    template <int Rows, int Sides> void surface(HidePoint (&grid)[Rows][Sides], bool barrel, bool draw) {
+      // Over the rib cage the coat lies back towards the rump. On a leg
+      // the growth axis runs downwards. The first pose binds the chart.
+      for (int i = 0; i < Rows - 1; i++) {
+        float girth = 0;
+        if (draw)
+          for (int j = 0; j < Sides; j++)
+            girth += simd_distance(grid[i][j].p, grid[i][(j + 1) % Sides].p);
+        float band = !barrel && i >= 13 ? 2.f : 0.f;
+        auto vertex = [&](const HidePoint &v, int j) {
+          auto q = at(v.p, norm(v.sum), v.colour, 12);
+          q.pos.w = v.u;
+          q.normal.w = band + .027f + girth * (float(j) / Sides);
+          return q;
+        };
+        for (int j = 0; j < Sides; j++) {
+          if (barrel && socket(i, j))
+            continue;
+          int k = (j + 1) % Sides;
+          auto &a = grid[i][j], &b = grid[i][k], &c = grid[i + 1][j], &d = grid[i + 1][k];
+          if (draw) {
+            auto A = vertex(a, j), B = vertex(b, j + 1), C = vertex(c, j), D = vertex(d, j + 1);
+            triangle(A, B, C);
+            triangle(C, B, D);
+          } else {
+            // The same area-weighted normal for all four corners avoids
+            // diagonal lighting lines across the moving shoulder blade.
+            V3 n = simd_cross(b.p - c.p, d.p - a.p);
+            a.sum += n;
+            b.sum += n;
+            c.sum += n;
+            d.sum += n;
+          }
+        }
+      }
+    }
+    template <int N> void cap(HidePoint (&ring)[N], bool reverse) {
+      V3 center = {}, normal = {}, colour = {};
+      for (auto &p : ring) {
+        center += p.p;
+        colour += p.colour;
+        normal += p.sum;
+      }
+      auto a = at(center / float(N), norm(normal), colour / float(N), 12);
+      a.pos.w = ring[0].u;
+      a.normal.w = .01f;
+      for (int j = 0; j < N; j++) {
+        auto &p = ring[j], &q = ring[(j + 1) % N];
+        auto b = at(p.p, norm(p.sum), p.colour, 12), c = at(q.p, norm(q.sum), q.colour, 12);
+        b.pos.w = c.pos.w = a.pos.w;
+        b.normal.w = c.normal.w = .01f;
+        if (reverse)
+          triangle(a, c, b);
+        else
+          triangle(a, b, c);
+      }
+    }
+    void barrelShape(Barrel &barrel, const Section (&shape)[14], const Deer &d) {
+      auto ring = shape;
+      V2 facing = direction(d.heading);
+      float pressBySide[2], reachBySide[2];
+      for (int side = 0; side < 2; side++) {
+        auto &hoof = d.feet[side * 2];
+        pressBySide[side] = 1.f - smooth(.001f, .15f, hoof.lift);
+        reachBySide[side] =
+            d.posed ? clamp(simd_dot(hoof.point - d.pos, facing) / d.size - .36f, -.36f, .36f) : 0.f;
+      }
+      for (int i = 0; i < 27; i++) {
+        int k = i / 2;
+        Section station = ring[k];
+        if (i & 1) {
+          auto &a = ring[std::max(k - 1, 0)], &b = ring[k], &c = ring[k + 1], &e = ring[std::min(13, k + 2)];
+          auto spline = [](auto a, auto b, auto c, auto e) { return .5625f * (b + c) - .0625f * (a + e); };
+          station = {spline(a.p, b.p, c.p, e.p), spline(a.depth, b.depth, c.depth, e.depth),
+                     spline(a.width, b.width, c.width, e.width), .5f * (b.colour + c.colour)};
+        }
+        for (int j = 0; j < 24; j++) {
+          V2 r = direction(tau * j / 24);
+          float x = station.p.x;
+          // A raised spine, hollow flank and a deeper, narrower brisket.
+          float brisket = smooth(.08f, .31f, x) * smooth(-.16f, -.88f, r.x);
+          float flank = smooth(-.34f, -.19f, x) * smooth(.01f, -.19f, x) * smooth(.58f, -.44f, r.x);
+          float withers = smooth(-.18f, .23f, x) * smooth(.49f, .19f, x) * smooth(.72f, 1.f, r.x);
+          float side = smooth(-.58f, .58f, r.y);
+          float press = lerp(pressBySide[0], pressBySide[1], side);
+          V3 p =
+              station.p +
+              V3{0, station.depth * r.x + withers * (.009f + .006f * press) + flank * .009f + brisket * .022f,
+                 (station.width - brisket * .016f - flank * .016f + withers * .009f * press) * r.y};
+          // Leave a narrow central strip of brisket and belly. It meets
+          // the inner surfaces of the limbs with a rounded undercut.
+          int angle = std::min(j, 24 - j);
+          float outer = j > 12 ? -1.f : 1.f;
+          float roots = std::max(smooth(.036f, .16f, x) * smooth(.513f, .408f, x),
+                                 smooth(-.589f, -.539f, x) * smooth(-.108f, -.219f, x));
+          if (angle >= 10) {
+            p.z = lerp(p.z, station.p.z + outer * (12 - angle) * .011f, roots);
+            p.y += roots * (angle == 10 ? .004f : angle == 11 ? .026f : .033f);
+          }
+          float scapula = smooth(.07f, .27f, x) * smooth(.50f, .26f, x) * smooth(.76f, .97f, p.y - d.rise);
+          float travel = lerp(reachBySide[0], reachBySide[1], side);
+          p.x += scapula * (.012f - .084f * travel);
+          p.z += outer * scapula * (.005f + .009f * press) * fabsf(r.y);
+          V3 tint = marked(Pelt, station.colour, r.x, i / 26.f);
+          barrel[i][j] = {p, tint, {}, x + .592f};
+        }
+      }
+      surface(barrel, true, false);
+    }
+    // The hip, stifle, hock and rear fetlock flex in opposition to the
+    // shoulder, elbow, carpus and front fetlock. The sole is pinned in stance.
+    void limb(const Land &land, const Deer &d, V3 coat, float s, bool rear, float body, Barrel &barrel) {
       auto &f = d.feet[(s > 0 ? 2 : 0) + (rear ? 1 : 0)];
       V2 sole = d.posed ? f.point : footSite(d, rear, s, d.heading, 0, 0);
       float lift = f.lift;
@@ -541,51 +665,174 @@ struct Wildlife {
       float progress = f.raised ? f.age / f.duration : 0;
       float tuck = lift * (.75f + .23f * cosf(progress * tau * .5f));
       float lateral = toe.z - s * .11f;
-      V3 ankle = toe + V3{-.042f + tuck * .113f, .082f + tuck * .054f, 0};
+      float load = (1.f - smooth(.002f, .118f, lift)) * (.61f + .39f * smooth(.33f, .045f, fabsf(offset)));
+      float push = load * smooth(.037f, -.278f, offset);
+      V3 ankle = toe + V3{-.041f - .008f * load + tuck * .113f, .088f - .010f * load + tuck * .054f, 0};
       V3 joint = {(rear ? -.389f : .341f) + offset * .093f,
                   body + (rear ? .878f : .847f) + s * d.roll + .046f * lift, s * .095f + lateral * .16f};
       // Translate the shoulder blade with the forward reach. The stifle
       // moves forward as the hind hoof tucks, opposite to the carpus.
       V3 elbow = joint + V3{(rear ? .107f : -.052f) + offset * .24f + tuck * (rear ? .20f : -.045f),
-                            -.258f + .095f * lift, s * .018f + lateral * .32f};
+                            (rear ? -.286f : -.308f) + .056f * lift, s * .023f + lateral * .16f};
+      elbow.z = s * clamp(s * elbow.z, .091f, .156f);
       V3 axis = ankle - elbow;
       float len = std::max(.01f, simd_length(axis));
-      float slack = sq(rear ? .287f : .238f) - sq(.5f * len);
+      float slack = sq(rear ? .27f : .214f) - sq(.5f * len);
       // A soft extension limit keeps the bend continuous at full reach.
       float height = sqrtf(.00039f + .5f * (slack + sqrtf(slack * slack + .000013f)));
       V3 mid = between(elbow, ankle, rear ? .54f : .51f) +
                V3{-axis.y, axis.x, 0} * ((rear ? -1.f : 1.f) * height / len);
       mid.x += rear ? -.024f : -.011f;
-      V3 pale = blend(coat, {.49, .376, .289}, .24f);
-      V3 dark = coat * .48f;
-      skin({{joint + V3{.013f, .112f, 0}, .047f, .034f, coat * .91f},
-            {joint, rear ? .16f : .119f, .086f, coat * .91f},
-            {between(joint, elbow, .42f), rear ? .146f : .087f, .088f, coat},
-            {between(joint, elbow, .76f), rear ? .111f : .068f, .069f, coat * .89f},
-            {elbow, rear ? .08f : .058f, .048f, coat * .85f},
-            {between(elbow, mid, .28f), rear ? .063f : .043f, .037f, pale * .85f},
-            {between(elbow, mid, .73f), rear ? .036f : .03f, .024f, pale},
-            {between(elbow, mid, .95f), .033f, .026f, coat},
-            {mid, .037f, .027f, dark},
-            {between(mid, ankle, .13f), .028f, .021f, coat * .67f},
-            {between(mid, ankle, .36f), .022f, .017f, pale * .91f},
-            {between(mid, ankle, .78f), .018f, .014f, pale},
-            {ankle, .026f, .023f, coat * .75f},
-            {between(ankle, toe, .55f), .018f, .018f, coat * .63f},
-            {toe, .022f, .023f, dark}},
-           14, rear ? Haunch : Shoulder);
-      V3 horn = {.035, .023, .014};
+      V3 pale = blend(coat, {.49, .376, .289}, .21f), dark = coat * .54f;
+      float flex = smooth(.488f, .287f, len);
+      float tension = .52f * load + .35f * flex + .22f * push;
+      V3 forearm = between(elbow, mid, .29f) + V3{rear ? -.009f : .004f, 0, .003f * s};
+      // Rounded carpus, hock and fetlock. Sweeping cross sections along
+      // the arcs keeps the inside of each bend from turning inside out.
+      V3 in = mid + norm(forearm - mid) * .074f, out = mid + norm(ankle - mid) * .074f;
+      V3 heel = ankle + norm(mid - ankle) * .036f, cuff = between(ankle, toe, .39f);
+      auto hinge = [&](V3 a, V3 pivot, V3 b, float t) {
+        return between(between(a, pivot, t), between(pivot, b, t), t);
+      };
+      // Taper from the triceps or the thigh into the moving forearm or
+      // calf, then into the narrow cannon bone and the flexor tendons.
+      Section stations[] = {
+          {elbow, (rear ? .080f : .060f) + .008f * flex, (rear ? .052f : .046f) + .005f * tension,
+           coat * .91f},
+          {between(elbow, forearm, .49f), rear ? .073f : .054f, rear ? .049f : .043f, coat * .87f},
+          {forearm, (rear ? .062f : .047f) + .006f * tension, (rear ? .043f : .037f) + .004f * tension,
+           coat * .89f},
+          {between(forearm, in, .32f), rear ? .049f : .038f, rear ? .033f : .030f, pale * .81f},
+          {between(forearm, in, .72f), .033f, .023f, pale * .93f},
+          {in, .032f, .024f, coat * .97f},
+          {hinge(in, mid, out, .25f), .035f, .026f, coat * .87f},
+          {hinge(in, mid, out, .50f), .036f, .027f, coat * .68f},
+          {hinge(in, mid, out, .75f), .032f, .024f, coat * .79f},
+          {out, .026f, .019f, pale * .72f},
+          {between(out, heel, .21f), .022f, .017f, pale * .86f},
+          {between(out, heel, .54f), .020f, .015f, pale * .94f},
+          {between(out, heel, .81f), .020f, .015f, pale * .96f},
+          {heel, .024f, .019f, coat * .94f},
+          {hinge(heel, ankle, cuff, .35f), .026f, .022f, coat * .76f},
+          {hinge(heel, ankle, cuff, .68f), .023f, .020f, coat * .68f},
+          {cuff, .018f, .018f, coat * .72f},
+          {between(cuff, toe, .54f), .019f, .020f, coat * .78f},
+          {toe, .022f, .024f, dark}};
+      constexpr int upper = 6, sections = sizeof(stations) / sizeof(Section);
+      HidePoint leg[upper + sections][rimSize];
+      HidePoint *join[rimSize];
+      V3 depth[sections];
+      for (int k = 0; k < sections; k++) {
+        V3 a = stations[std::max(0, k - 1)].p, b = stations[std::min(k + 1, sections - 1)].p;
+        depth[k] = norm(V3{a.y - b.y, b.x - a.x, 0});
+      }
+      depth[0] = norm(blend(V3{1, 0, 0}, depth[0], .42f));
+      depth[1] = norm(blend(depth[0], depth[1], .64f));
+      for (int j = 0; j < rimSize; j++) {
+        int q = s > 0 ? j : (rimSize - j) % rimSize;
+        int width = bottomEdge - topEdge;
+        int col = q < span ? span - q : q < span + width ? 0 : q < 2 * span + width ? q - span - width : span;
+        int row = q < span ? 0 : q < span + width ? q - span : q < 2 * span + width ? width : rimSize - q;
+        int b = (rear ? hindBase : foreBase) + col;
+        int angle = topEdge + row;
+        auto &rim = barrel[b][s > 0 ? angle : 24 - angle];
+        join[j] = &rim;
+        leg[0][j] = rim;
+        leg[0][j].u = 1.f;
+        // Map the four sides of the opening onto an oval, retaining the
+        // ordering through flexion even when the leg folds under the belly.
+        float u = 2.f * col / span - 1.f, v = 1.f - 2.f * row / width;
+        float x = u * sqrtf(1.f - .5f * v * v), outside = v * sqrtf(1.f - .5f * u * u);
+        float z = outside * s;
+        for (int k = 0; k < sections; k++) {
+          auto &station = stations[k];
+          float tendon = (k >= 9 && k <= 14) ? smooth(-.08f, -.87f, x) : 0.f;
+          float cleft = 1.f - .18f * tendon * (.69f + .31f * load);
+          V3 p = station.p + depth[k] * (x * station.depth) + V3{0, 0, z * station.width * cleft};
+          V3 colour = station.colour * (1.f - .18f * tendon + .067f * outside);
+          leg[upper + k][j] = {p, colour, {}, 0};
+        }
+        // Long oblique masses, rather than spheres centred on the joints.
+        // The front of the scapula sweeps back as the hoof reaches. The
+        // quadriceps shortens and thickens with stifle flexion.
+        auto &distal = leg[upper][j];
+        V3 from = rim.p, to = distal.p;
+        float outer = smooth(-.53f, .58f, outside);
+        float widthGain = (rear ? .034f : .026f) + .020f * tension;
+        for (int k = 1; k < upper; k++) {
+          float t = float(k) / upper;
+          float arch = 4.f * t * (1.f - t);
+          float sweep = rear ? (.062f - .089f * t) : (-.099f + .157f * t);
+          float belly = x - sweep * 4.6f;
+          float split = expf(-sq((belly + (rear ? .16f : -.08f)) * 3.6f));
+          float longHead = expf(-sq((belly + (rear ? -.33f : .49f)) * 3.2f));
+          V3 p = between(from, to, t);
+          p.x += arch * ((rear ? .017f : .013f) * x + sweep * .21f + offset * .044f) * (.14f + .86f * outer);
+          p.z += s * arch *
+                 (outer * (widthGain + .008f * outside - (.017f + .005f * tension) * split +
+                           longHead * (.007f + .014f * tension)) -
+                  .007f * (1.f - outer));
+          V3 tint = blend(rim.colour, distal.colour, t);
+          tint *= 1.f + outer * arch * (.038f * tension - .175f * split + .092f * longHead);
+          leg[k][j] = {p, tint, {}, 0};
+        }
+      }
+      // Relax the sleeve as a sheet, easing the fold at the groin.
+      for (int iter = 0; iter < 4; iter++) {
+        V3 row[rimSize];
+        for (int k = 1; k <= upper + 1; k++) {
+          for (int j = 0; j < rimSize; j++) {
+            V3 adjacent = leg[k][(j + rimSize - 1) % rimSize].p + leg[k][(j + 1) % rimSize].p;
+            V3 axial = leg[k - 1][j].p + leg[k + 1][j].p;
+            row[j] = blend(leg[k][j].p, .25f * (adjacent + axial), k == 1 ? .73f : .33f);
+          }
+          for (int j = 0; j < rimSize; j++)
+            leg[k][j].p = row[j];
+        }
+      }
+      // Carry the folds of the flank into the leg. Round the four
+      // corners of the edge loop and distribute the bend on both sides.
+      V3 boundary[rimSize];
+      for (int j = 0; j < rimSize; j++)
+        boundary[j] = leg[0][j].p;
+      for (int j = 0; j < rimSize; j++) {
+        auto &root = leg[0][j];
+        auto a = boundary[(j + rimSize - 1) % rimSize], b = boundary[(j + 1) % rimSize];
+        float inner = smooth(.692f, .592f, root.p.y - body);
+        root.p = blend(root.p, .5f * (a + b), .27f);
+        root.p = blend(root.p, leg[1][j].p, .24f + .11f * inner);
+        join[j]->p = root.p;
+        root.sum *= .45f;
+        for (int k = 1; k < upper + sections; k++) {
+          auto &a = leg[k - 1][j], &b = leg[k][j];
+          b.u = a.u - simd_distance(a.p, b.p);
+        }
+      }
+      surface(leg, false, false);
+      for (int j = 0; j < rimSize; j++)
+        join[j]->sum = leg[0][j].sum;
+      surface(leg, false, true);
+      cap(leg[upper + sections - 1], false);
+      // A dark coronet over two flattened, separately tapered hoof walls.
+      V3 horn = {.035f, .023f, .014f};
       float yaw = d.posed ? f.heading - d.heading : 0;
       V3 cross = {-sinf(yaw), 0, cosf(yaw)};
-      for (float split : {-.013f, .013f}) {
-        V3 hoof = toe + V3{.003f * cosf(yaw), -.008f, .003f * sinf(yaw)} + cross * split;
-        float tilt = tuck * (rear ? 1.71f : 2.61f);
-        V3 point = {cosf(tilt) * cosf(yaw), -sinf(tilt), cosf(tilt) * sinf(yaw)};
-        skin({{hoof - point * .033f, .011f, .006f, horn},
-              {hoof, .031f, .015f, horn},
-              {hoof + point * .036f - V3{0, .006f, 0}, .022f, .012f, horn},
-              {hoof + point * .059f - V3{0, .013f, 0}, .008f, .004f, horn}},
-             7, Plain, cross, 13);
+      float tilt = tuck * (rear ? 1.71f : 2.61f);
+      V3 point = {cosf(tilt) * cosf(yaw), -sinf(tilt), cosf(tilt) * sinf(yaw)};
+      V3 rise = simd_cross(cross, point);
+      for (float claw : {-1.f, 1.f}) {
+        auto edge = [&](float x, float y, float spread) {
+          return toe + point * x + rise * y +
+                 cross * (claw * (spread + .0018f * load * smooth(.006f, .049f, x)));
+        };
+        skin({{edge(-.034f, -.015f, .009f), .009f, .006f, horn * .82f},
+              {edge(-.024f, -.009f, .010f), .020f, .013f, horn},
+              {edge(-.007f, -.006f, .012f), .025f, .014f, horn * 1.23f},
+              {edge(.013f, -.007f, .013f), .024f, .013f, horn * 1.18f},
+              {edge(.031f, -.012f, .014f), .019f, .011f, horn},
+              {edge(.047f, -.018f, .013f), .012f, .008f, horn * .91f},
+              {edge(.056f, -.023f, .012f), .006f, .004f, horn * .79f}},
+             10, Plain, cross, 13);
       }
     }
     // A mule deer's beam forks into paired Y-shaped tines.
@@ -824,9 +1071,6 @@ struct Wildlife {
       float gait = sinf((d.phase - .313f) * tau) * stride;
       float body = d.rise;
       float breath = .006f * cosf(t * 2.84f);
-      for (float s : {-1.f, 1.f})
-        for (bool rear : {false, true})
-          limb(land, d, coat, s, rear, stride, run, body);
       auto pt = [&](float x, float y) {
         float shoulders = smooth(-.10f, .31f, x);
         return V3{x + .013f * d.feeding * shoulders, y + body - .015f * d.feeding * shoulders,
@@ -835,21 +1079,29 @@ struct Wildlife {
       V3 deep = coat * .68f, rump = {.504, .44, .33};
       // Rounded croup, pronounced withers and a rib cage that draws up
       // into the flank. The brisket extends just beyond the foreleg.
-      skin({{pt(-.592f, .836f), .048f, .046f, rump},
-            {pt(-.558f, .823f), .148f, .117f, deep},
-            {pt(-.481f, .835f), .191f, .163f, coat * .94f},
-            {pt(-.389f, .836f), .213f, .181f, coat},
-            {pt(-.288f, .84f), .188f, .166f, coat * .94f},
-            {pt(-.202f, .836f), .176f, .158f, coat * .87f},
-            {pt(-.087f, .807f), .19f, .169f, coat},
-            {pt(.027f, .788f), .216f, .187f + breath, coat * 1.07f},
-            {pt(.139f, .79f), .234f, .19f + breath, coat},
-            {pt(.234f, .81f), .251f, .177f, coat * .88f},
-            {pt(.337f, .804f), .242f, .171f, coat * .96f},
-            {pt(.426f, .792f), .212f, .142f, coat * .84f},
-            {pt(.485f, .797f), .158f, .094f, coat * .83f},
-            {pt(.518f, .812f), .04f, .029f, deep}},
-           24, Pelt);
+      Barrel barrel;
+      barrelShape(barrel,
+                  {{pt(-.592f, .836f), .048f, .046f, rump},
+                   {pt(-.558f, .823f), .148f, .117f, deep},
+                   {pt(-.481f, .835f), .191f, .163f, coat * .94f},
+                   {pt(-.389f, .836f), .213f, .181f, coat},
+                   {pt(-.288f, .84f), .188f, .166f, coat * .94f},
+                   {pt(-.202f, .836f), .176f, .158f, coat * .87f},
+                   {pt(-.087f, .807f), .19f, .169f, coat},
+                   {pt(.027f, .788f), .216f, .187f + breath, coat * 1.07f},
+                   {pt(.139f, .79f), .234f, .19f + breath, coat},
+                   {pt(.234f, .81f), .251f, .177f, coat * .88f},
+                   {pt(.337f, .804f), .242f, .171f, coat * .96f},
+                   {pt(.426f, .792f), .212f, .142f, coat * .84f},
+                   {pt(.485f, .797f), .158f, .094f, coat * .83f},
+                   {pt(.518f, .812f), .04f, .029f, deep}},
+                  d);
+      for (float s : {-1.f, 1.f})
+        for (bool rear : {false, true})
+          limb(land, d, coat, s, rear, body, barrel);
+      surface(barrel, true, true);
+      cap(barrel[0], true);
+      cap(barrel[26], false);
       float tail = .063f * sinf(t * 9.2f) * powf(.5f + .5f * cosf(t * 1.77f), 6);
       skin({{pt(-.48f, .967f), .044f, .051f, deep},
             {pt(-.567f, .918f), .033f, .032f, rump},
@@ -867,17 +1119,6 @@ struct Wildlife {
           continue;
         V3 relative = (v.pos.xyz - world({})) / scale;
         float x = simd_dot(relative, forward), y = simd_dot(relative, up) - body;
-        // On the outside of the croup the upper thigh and barrel share
-        // a continuous coat. Preserve the fold at the base of the thigh
-        // and the pale rump behind it.
-        if (x < -.10f && y > .63f) {
-          float z = simd_dot(relative, right);
-          float hip = smooth(-.57f, -.468f, x) * smooth(-.10f, -.273f, x) * smooth(.63f, .774f, y) *
-                      smooth(.064f, .153f, fabsf(z));
-          V3 contour = forward * ((x + .389f) * .45f) + up * ((y - .834f) * .72f) + right * z;
-          v.normal.xyz = norm(blend(v.normal.xyz, norm(contour), .89f * hip));
-          v.material.xyz = blend(v.material.xyz, coat * .96f, .78f * hip);
-        }
         float stripe = smooth(.93f, 1.055f, y);
         float saddle = smooth(.56f, .84f, y) * (1.f - smooth(.83f, .99f, y));
         float shade = smooth(.53f, .2f, y) * (1.f - smooth(.2f, .1f, y));
@@ -896,7 +1137,7 @@ struct Wildlife {
           continue;
         V3 delta = (v.pos.xyz - collar) / scale;
         float h = simd_dot(delta, up), x = simd_dot(delta, forward);
-        float weight = smooth(.322f, .118f, simd_length(delta)) * smooth(-.129f, .013f, h);
+        float weight = smooth(.302f, .118f, simd_length(delta)) * smooth(-.07f, .07f, h);
         if (weight <= 0)
           continue;
         V3 shoulder = norm(delta - forward * (x * .52f) - up * (h * .34f));

@@ -4,7 +4,7 @@
 #import <ImageIO/ImageIO.h>
 #include "Details.hpp"
 #include "Elements.hpp"
-#include "Forest.hpp"
+#include "Canopy.hpp"
 #include <map>
 #include <memory>
 
@@ -243,6 +243,7 @@ struct Engine {
       pine.grow(variant);
       if (variant >= 8)
         atlas.project(pine);
+      canopyShelter(pine);
       auto &dst = pines[variant];
       dst.mesh = buffer(pine.vertices);
       dst.indices = buffer(pine.indices);
@@ -829,6 +830,8 @@ struct Engine {
       bounce.bind(enc);
       [enc setFragmentTexture:mountains.ridges atIndex:36];
       [enc setFragmentTexture:groom.sunDepth atIndex:39];
+      [enc setFragmentTexture:groom.underside atIndex:40];
+      [enc setFragmentTexture:groom.skylight atIndex:41];
       [enc setFragmentTexture:skies[1] atIndex:35];
       [enc setRenderPipelineState:sky];
       [enc setDepthStencilState:always];

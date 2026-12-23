@@ -5,7 +5,7 @@
 // except near the contour, where it still contributes to the silhouette.
 struct Groom {
   enum Species : unsigned { Deer, BearCoat, Squirrel };
-  Texture sunDepth;
+  Texture sunDepth, underside, skylight;
   Pipeline fibers;
   Batch hair;
   vector<uint32_t> roots;
@@ -42,6 +42,8 @@ struct Groom {
   }
   template <class Renderer> void load(Renderer &e) {
     sunDepth = e.target(1024, 1024, zformat);
+    underside = e.target(512, 512, zformat);
+    skylight = e.target(384, 384, zformat);
     fibers = e.pipeline(@"strandVertex", @"strandFragment", hdr, true);
   }
   void scatter(const vector<DetailVertex> &v, size_t start, size_t end, Species species, const Frame &f,
@@ -146,13 +148,24 @@ struct Groom {
     close.shadowX = vec(f.shadowX.xyz * (84.f / radius));
     close.shadowY = vec(f.shadowY.xyz * (84.f / radius));
     close.shadowZ = vec(-f.light.xyz * (.25f / radius));
-    auto enc = e.begin(cmd, nil, sunDepth, true);
-    e.constants(enc, close);
-    [enc setDepthStencilState:e.less];
-    [enc setRenderPipelineState:e.animalShadow];
-    [enc setVertexBuffer:e.animals.buf offset:0 atIndex:1];
-    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:e.animals.count];
-    [enc endEncoding];
+    auto project = [&](Texture target) {
+      auto enc = e.begin(cmd, nil, target, true);
+      e.constants(enc, close);
+      [enc setDepthStencilState:e.less];
+      [enc setRenderPipelineState:e.animalShadow];
+      [enc setVertexBuffer:e.animals.buf offset:0 atIndex:1];
+      [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:e.animals.count];
+      [enc endEncoding];
+    };
+    project(sunDepth);
+    // The upper and lower envelopes are measured from the animated skin,
+    // independent of which paws the camera can see. XZ maps to texture UV.
+    close.shadowX = {1.f / radius, 0, 0, 0};
+    close.shadowY = {0, 0, -1.f / radius, 0};
+    close.shadowZ = {0, .25f / radius, 0, 0};
+    project(underside);
+    close.shadowZ.y = -close.shadowZ.y;
+    project(skylight);
     float zoom = e.player.zoom;
     if (e.player.range(2) < zoom * 10 + 65)
       scatter(mesh, 0, deerEnd, Deer, f, zoom);

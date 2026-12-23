@@ -100,7 +100,8 @@ fragment half4 strandFragment(Strand in [[stage_in]], constant Frame &f [[buffer
                               texture3d<float> upper [[texture(32)]], texture3d<float> lower [[texture(33)]],
                               texture2d<float> reliefGI [[texture(34)]],
                               texture2d<float> ridges [[texture(36)]], depth2d<float> sm [[texture(16)]],
-                              depth2d<float> hairShadow [[texture(39)]]) {
+                              depth2d<float> hairShadow [[texture(39)]],
+                              depth2d<float> skyDepth [[texture(41)]]) {
   float3 p = in.world, n = float3(in.n), v = normalize(f.eye.xyz - p), L = f.light.xyz;
   float3 T = float3(in.tangent);
   float tip = in.tip;
@@ -110,6 +111,7 @@ fragment half4 strandFragment(Strand in [[stage_in]], constant Frame &f [[buffer
   float shade =
       visibility(p, n, f, sm) * sunlightAt(p, f, reliefGI, ridges) * animalLight(p, n, f, hairShadow);
   float3 sky = indirectAt(p, n, float3(.35, .41, .54) * (.76 + .39 * n.y) * f.exposure.x, f, upper, lower);
+  sky *= coatSky(p, n, f, skyDepth);
   float ndl = saturate(dot(n, L) * .83 + .17);
   float3 pigment = float3(in.pigment);
   float3 H = normalize(v + L);
@@ -118,5 +120,8 @@ fragment half4 strandFragment(Strand in [[stage_in]], constant Frame &f [[buffer
   float back = pow(saturate(dot(-v, L)), 5.) * pow(1. - abs(dot(n, v)), 2.);
   float3 lit = pigment * sky +
                f.sun.rgb * shade * (pigment * ndl + (.016 * shine * ndl + .065 * back) * (.52 + .48 * tip));
+  // The long fibres catch the sky at different angles as the shoulder rolls.
+  float along = dot(T, v);
+  lit += coatReflection(v, n, sky) * (.72 + .74 * tip) * (1. - .59 * along * along);
   return half4(half3(fogged(lit, p, f)), half(alpha));
 }

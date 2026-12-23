@@ -1,6 +1,67 @@
 #pragma once
 #include "Renderer.hpp"
 
+// The renderer expands indexed surfaces to independent triangles. Rebuild
+// their connectivity from positions, ignoring UV seams. One connected skin
+// must extend from the upper body to the vicinity of all four foot anchors.
+inline bool joinedSkin(const Engine &e, const Bear *bear) {
+  const auto &buck = e.fauna.herd[0];
+  V2 center = bear ? bear->pos : buck.pos;
+  float scale = bear ? bear->scale : buck.size;
+  float floor = e.land.y(center.x, center.y);
+  V3 eye = e.player.eye();
+  V3 foot[4];
+  for (int i = 0; i < 4; i++) {
+    V2 p = bear ? bear->home + bear->paws[i].place : buck.feet[i].point;
+    float lift = bear ? bear->paws[i].height : buck.feet[i].lift;
+    foot[i] = V3{p.x, e.land.y(p.x, p.y) + scale * (lift + .045f), p.y} - eye;
+  }
+  std::map<std::array<int, 3>, int> points;
+  vector<int> parent;
+  vector<unsigned> regions;
+  auto root = [&](int i) {
+    while (parent[i] != i) {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
+    }
+    return i;
+  };
+  auto &mesh = e.fauna.vertices;
+  for (size_t i = 0; i + 2 < mesh.size(); i += 3) {
+    if (mesh[i].material.w != 12.f)
+      continue;
+    int component = -1;
+    for (int j = 0; j < 3; j++) {
+      V3 p = mesh[i + j].pos.xyz;
+      if (!std::isfinite(p.x + p.y + p.z))
+        return false;
+      if (simd_length_squared(p.xz + eye.xz - center) > 9.f)
+        continue;
+      std::array<int, 3> key = {int(roundf(10000 * p.x)), int(roundf(10000 * p.y)), int(roundf(10000 * p.z))};
+      auto [it, fresh] = points.emplace(key, int(parent.size()));
+      int id = it->second;
+      if (fresh) {
+        parent.push_back(id);
+        unsigned mask = (p.y + eye.y - floor) > .8f * scale ? 16 : 0;
+        for (int k = 0; k < 4; k++)
+          if (simd_distance(foot[k], p) < .103f * scale)
+            mask |= 1 << k;
+        regions.push_back(mask);
+      }
+      id = root(id);
+      if (component < 0)
+        component = id;
+      else {
+        regions[component] |= regions[id];
+        parent[id] = component;
+      }
+      if (regions[component] == 31)
+        return true;
+    }
+  }
+  return false;
+}
+
 // Exercise the actual render passes under a locked camera. Phase averages
 // expose periodic pops that can be invisible in a pair of stills.
 inline int checkMotion() {
@@ -91,6 +152,10 @@ inline int checkMotion() {
           if (v.material.w == 12 && simd_distance(uv[j], V2{v.pos.w, v.normal.w}) > 1.e-5f)
             return 92;
         }
+        if (i % 30 == 0 && !joinedSkin(e, shot == 2 ? nullptr : &bear)) {
+          fprintf(stderr, "%s: disconnected skin at frame %d\n", name[shot], i);
+          return 95;
+        }
         peak = std::max(peak, e.groom.roots.size());
         if (!i)
           continue;
@@ -122,5 +187,6 @@ inline int checkMotion() {
         return 94;
     }
   }
+  printf("Continuous torsos and four limbs verified in 18 poses\n");
   return 0;
 }

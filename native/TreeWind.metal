@@ -125,7 +125,10 @@ float3 windBranch(PineVertex b, float2 root, float h, float4 seed, bool oak, boo
             arm += n * (free * .0024 * ripple * fine * energy);
             n = swing(n, pitch * (.15 * flutter * fine * energy));
           } else {
-            tip += (.013 * ripple + .008 * flutter) * stream + .009 * flutter * pitch;
+            // Concentrate flex near the outer needles. Keep the woody axis
+            // of each small spray seated on its branch during strong gusts.
+            float edge = oak ? abs(float(b.material.x) - .25) * 4. : .78;
+            tip += edge * ((.010 * ripple + .007 * flutter) * stream + .007 * flutter * pitch);
           }
         }
         tip *= energy * fine;

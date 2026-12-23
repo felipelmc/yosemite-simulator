@@ -5,6 +5,7 @@ if (material >= 12 && material <= 14) {
   float rim = pow(saturate(1. - dot(n, view)), 3.);
   float3 indirect =
       indirectAt(p, n, float3(.38, .435, .52) * (.78 + .35 * n.y) * f.exposure.x, f, upper, lower);
+  indirect *= coatSky(p,n,f,skyDepth);
   float3 lit = f.sun.rgb * shade * (.11 + .89 * ndl) + indirect;
   // Coordinates in metres follow the length and circumference of each
   // body part. A separate 2 m band identifies its surface.
@@ -40,6 +41,7 @@ if (material >= 12 && material <= 14) {
       col *= max(.18, 1. + variation);
       float silver = smoothstep(.65, .96, fiber) * hairs;
       col += float3(.043, .037, .031) * silver * saturate(8. * col.r);
+      emission += coatReflection(view,n,indirect)*(.54+.38*undercoat);
       float transmission = pow(saturate(dot(f.light.xyz, -view)), 3.);
       if (band == 3.)
         emission += float3(.137, .032, .014) * f.sun.rgb * transmission * sun;

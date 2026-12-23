@@ -7,7 +7,7 @@
 struct PineVertex {
   V4 position;         // xyz in object space, w is the height of insertion
   simd_half4 normal;   // w is the bending weight along the supporting limb
-  simd_half4 material; // uv, reflected light, level of detail
+  simd_half4 material; // uv, reflected light (negative for distant fill), tier
   simd_half4 fork;     // secondary attachment point and signed parent azimuth
   simd_half4 bud;      // terminal attachment point and local phase
 };
@@ -83,17 +83,17 @@ struct PineMesh {
     V3 delta = tip - base;
     V3 axis = simd_normalize(delta);
     V3 right = simd_normalize(simd_cross(axis, V3{0, 1, 0})), up = simd_cross(right, axis);
-    float curve = .11f + .25f * rnd();
-    float twist = (rnd() - .5f) * .76f;
+    float curve = .14f + .21f * rnd();
+    float twist = (rnd() - .5f) * 1.16f;
     float tint = shade * (.75f + .48f * rnd());
     if (layer != detail)
       return;
     // Local rectangles in the twig atlas. A small inset keeps neighbouring
     // sprites out of the filtered silhouette at the branch tips.
-    static constexpr V4 shoots[] = {{.472f, .154f, .405f, .774f},
-                                    {.302f, .117f, .041f, .296f},
-                                    {.818f, .120f, .041f, .364f},
-                                    {.786f, .142f, .458f, .824f}};
+    static constexpr V4 shoots[] = {{.472f, .172f, .397f, .779f},
+                                    {.302f, .124f, .036f, .301f},
+                                    {.811f, .138f, .035f, .369f},
+                                    {.789f, .160f, .439f, .832f}};
     int variant = detail == 0 ? 0 : int(hash(prototype, order, 17) * 4);
     V4 atlas = shoots[variant];
     if (prototype >= 8) {
@@ -102,46 +102,65 @@ struct PineMesh {
     }
     // Intermediate rings let a frond bow under load instead of moving as
     // a single flat fan. Reserve the finest folds for close broadleaf sprays.
-    int sections = prototype >= 8 ? detail + 1 : (fork.y < 0 || detail == 2 ? 2 : 1);
-    sections = std::min(sections, 3);
+    int sections = (detail == 2 && (prototype >= 8 || bud.y < 0)) ? 2 : 1;
     for (int i = 0; i <= sections; ++i) {
       float j = float(i) / sections;
-      float s = j * (1.f - .36f * curve);
+      float s = j * (1.f - .19f * curve);
       float angle = roll + j * twist;
       V3 side = right * cosf(angle) + up * sinf(angle);
       V3 normal = simd_cross(side, axis);
       V3 center = base + delta * s;
-      float u = .99f - .055f * j;
+      float u = .91f + .11f * sinf(j * 4.3f);
       center += normal * (j * (1.f - j) * curve * 1.22f * span);
       for (int v = -1; v <= 1; v++) {
         V3 p = center + side * (v * span * u) + normal * (curve * span * abs(v));
         V3 n =
             simd_normalize(normal * (.56f - .07f * abs(v)) + axis * .37f - side * (v * .46f) + V3{0, .52, 0});
         float weight = fork.y < 0 ? j : support;
-        int k = add(p, n, weight, atlas.x + atlas.y * v, lerp(atlas.w, atlas.z, j), tint * (.7f + .4f * j));
+        // The lower right of the last cell contains a separate bark sample.
+        // Taper the UV footprint at the petiole to stay inside this shoot.
+        float crop = prototype < 8 && variant == 3 && v > 0 ? lerp(.34f, 1.f, j) : 1.f;
+        int k = add(p, n, weight, atlas.x + atlas.y * v * crop, lerp(atlas.w, atlas.z, j),
+                    tint * (.7f + .4f * j));
         if (i && v > -1)
           quad(k - 4, k - 3, k - 1, k);
       }
     }
   }
-  // Individual fascicles fill the last few metres. Needle triangles wrap
-  // the shoot helix, so the underside reads as a branch, even edge-on.
+  // A tapered, three-sided terminal stem. All three sides meet at the
+  // same point so fine branchlets can replace the large close-up fans.
+  void spur(V3 base, V3 tip, float r, float light) {
+    V3 axis = simd_normalize(tip - base);
+    V3 side = simd_normalize(simd_cross(axis, V3{0, 1, 0})), up = simd_cross(side, axis);
+    int q = add(tip, up, support, -1.5f, .11f + simd_distance(tip, base) * 5, light);
+    for (int i = 0; i < 3; ++i) {
+      float a = i * 2.0943951f;
+      V3 n = side * cosf(a) + up * sinf(a);
+      auto k = add(base + n * r, n, support, -2.f + i * .333f, .11f, light * .81f);
+      indices.insert(indices.end(), {uint32_t(q), uint32_t(k), uint32_t(i == 2 ? q + 1 : k + 1)});
+    }
+  }
+  // Fascicles spiral towards the growing tip. Vary both the emergence
+  // angle and length and leave the first internode relatively bare.
   void needles(V3 base, V3 tip, float light) {
     if (layer != 3)
       return;
     V3 axis = simd_normalize(tip - base);
     V3 right = simd_normalize(simd_cross(axis, V3{0, 1, 0})), up = simd_cross(right, axis);
-    float l = std::min(.0085f, simd_distance(base, tip) * .32f);
-    for (int j = 0; j < 13; j++) {
-      float phase = j * 2.4f + origin * 73.f;
+    float l = std::min(.0062f, simd_distance(base, tip) * .31f);
+    for (int j = 0; j < 10; ++j) {
+      float t = (j + .63f * hash(order, j, 11)) / 10.f;
+      float phase = j * 2.4f + origin * 73.f + bud.w;
       V3 side = right * cosf(phase) + up * sinf(phase);
-      V3 width = simd_cross(axis, side) * (.047f * l);
-      V3 p = base + (tip - base) * (j / 13.f);
-      V3 q = p + l * (axis * .84f + side * (.43f + .32f * hash(j, 1701)));
-      V3 n = simd_normalize(side + V3{0, .41, 0});
-      uint32_t k = add(p - width, n, support, 2, 0, light);
-      add(p + width, n, support, 2, 1, light);
-      add(q, n, support, 3, 0, light * 1.3f);
+      V3 width = simd_cross(axis, side) * (.052f * l);
+      V3 p = base + (tip - base) * (.11f + .77f * t);
+      V3 q = p + l * (axis * (.33f + .62f * t) + side * (.84f - .41f * t)) *
+                     (.68f + .63f * hash(j, order, 71));
+      V3 n = simd_normalize(side + V3{0, .35, 0});
+      float shade = light * (.75f + .48f * hash(order, j, 79));
+      uint32_t k = add(p - width, n, support, 2, 0, shade);
+      add(p + width, n, support, 2, 1, shade);
+      add(q, n, support, 3, 0, shade * 1.27f);
       indices.insert(indices.end(), {k, k + 1, k + 2});
     }
   }
@@ -173,23 +192,30 @@ struct PineMesh {
       }
     }
   }
-  // A few folded, individual blades at the free ends of the finest twigs.
-  // The UV at the petiole doubles as a fixed pivot in the wind shader.
-  void blades(V3 twig, V3 forward, V3 side, float light) {
+  // Staggered leaves along the last internode. The crease follows the
+  // midrib. Each leaf has its own pitch, twist, scale and reflected light.
+  void blades(V3 base, V3 tip, int key, float light) {
     if (layer != 3)
       return;
-    for (int i = 0; i < 3; i++) {
-      float a = i * 2.4f + bud.w;
-      V3 dir = simd_normalize(forward * .62f + cosf(a) * side + V3{0, sinf(a), 0});
+    V3 axis = simd_normalize(tip - base);
+    V3 right = simd_normalize(simd_cross(axis, V3{0, 1, 0})), up = simd_cross(right, axis);
+    for (int i = 0; i < 3; ++i) {
+      float a = i * 2.4f + bud.w + key * 1.41f;
+      float seed = hash(i + key * 21, order, 41);
+      float t = .30f + .286f * i + .12f * seed;
+      V3 start = base + (tip - base) * t;
+      V3 dir = simd_normalize(axis * (.22f + .68f * seed) + cosf(a) * right + sinf(a) * up);
       V3 cross = simd_normalize(simd_cross(dir, V3{0, 1, 0}));
-      V3 normal = simd_normalize(simd_cross(cross, dir) + side * (.45f * sinf(5 * a)));
-      float l = .010f + .010f * hash(i, order, 415);
-      int q = add(twig, normal, support, .875f, .995f, light);
+      V3 normal = simd_normalize(simd_cross(cross, dir) + cross * (.71f * sinf(3.47f * a)));
+      cross = simd_cross(dir, normal);
+      float l = .010f + .011f * hash(i + key * 11, order, 415);
+      float shade = light * (.65f + .58f * seed);
+      int q = add(start, normal, support, .875f, .995f, shade);
       for (int k = -1; k <= 1; ++k) {
-        V3 p = twig + l * (.56f * dir + k * .35f * cross + abs(k) * .084f * normal);
-        add(p, simd_normalize(normal - k * .48f * cross), support, .875f + k * .12f, .86f, light);
+        V3 p = start + l * (.54f * dir + k * .38f * cross + (abs(k) * .074f + .057f) * normal);
+        add(p, simd_normalize(normal - k * .39f * cross), support, .875f + k * .12f, .868f, shade);
       }
-      add(twig + l * dir, normal, support, .875f, .755f, light * 1.13f);
+      add(start + l * dir, normal, support, .875f, .755f, shade * 1.25f);
       quad(q, q + 1, q + 2, q + 4);
       quad(q, q + 2, q + 3, q + 4);
     }
@@ -245,29 +271,36 @@ struct PineMesh {
           for (int m = 0; m < 6; m++) {
             float theta = m * 2.4f + 1.67f * rnd();
             V3 dir = axis * cosf(theta) + cross * sinf(theta);
-            V3 base = m % 2 ? bend : end;
+            float seat = .54f + .46f * hash(order, m, 664);
+            V3 base = m % 2 ? root + (bend - root) * seat : bend + (end - bend) * seat;
             shoot(base);
             V3 twig =
                 base + (dir * .084f + up * (.09f * rnd() - .012f) + direction * .33f) * (.72f + .57f * rnd());
-            blades(twig, dir, simd_cross(up, dir), brightness * 1.29f);
-            // Tips divide once more, visible as fine branch tracery in winter.
+            V3 elbow =
+                base + (twig - base) * .52f + up * ((hash(order, m, 31) - .5f) * .049f) + cross * .008f;
+            V3 spurTip = elbow + dir * .034f - cross * (flank * .033f) + up * (hash(order, m, 77) * .058f);
             if (layer == 1) {
-              V3 elbow =
-                  base + (twig - base) * .52f + up * ((hash(order, m, 31) - .5f) * .049f) + cross * .008f;
               stem(base, elbow, .00175f, .61f, .91f, 3);
-              stem(elbow, twig, .0011f, .13f, 1.1f, 3);
-              V3 spur = elbow + dir * .029f - cross * .021f + up * (hash(order, m, 77) * .051f);
-              stem(elbow, spur, .0011f, .16f, 1.f, 3);
+              stem(elbow, twig, .0011f, .22f, 1.1f, 3);
+              spur(elbow, spurTip, .00105f, 1.f);
             }
-            float spread = .059f + .038f * rnd();
+            blades(elbow, twig, 0, brightness * 1.31f);
+            blades(elbow, spurTip, 1, brightness * 1.16f);
+            float spread = .058f + .034f * rnd();
             float roll = (rnd() - .5f) * 1.82f;
-            spray(base, twig, spread, roll, brightness, m < 4 ? 0 : 1);
-            spray(base, twig, spread * .76f, roll + 1.61f, brightness * .89f, m % 2 ? 1 : 0);
+            // Broad silhouette fill is retired gradually as the fine wood
+            // and its separate leaves take over. Keep the same random stream.
+            spray(base, twig, spread, roll, -brightness, m < 4 ? 0 : 1);
+            spray(elbow, spurTip, spread * .58f, roll + 1.61f, brightness * .95f, m % 2 ? 1 : 0);
             for (int side : {-1, 1}) {
-              V3 forkBase = base + (twig - base) * (.29f + .4f * rnd());
-              V3 last = twig + dir * (.049f * rnd()) + up * (.095f * rnd() - .042f) + cross * (side * .037f);
-              spray(forkBase, last, .034f, roll + side * .85f, brightness * 1.16f, 2);
-              spray(twig, last, .024f, roll - side * .59f, brightness * 1.23f, 3);
+              V3 junction = elbow + (twig - elbow) * (.12f + .58f * rnd());
+              V3 last = twig + dir * (.047f * rnd()) + up * (.088f * rnd() - .041f) + cross * (side * .043f);
+              if (layer == 2)
+                spur(junction, last, .00086f, 1.08f);
+              blades(junction, last, side + 3, brightness * 1.29f);
+              spray(junction, last, .044f, roll + side * .85f, brightness * 1.09f, 2);
+              spray(side > 0 ? elbow : base, side > 0 ? twig : elbow, .035f, roll - side * .69f,
+                    brightness * .96f, 2);
             }
           }
         }
@@ -277,6 +310,26 @@ struct PineMesh {
         bough(path, radius, cross);
       }
     }
+  }
+  // The leading bud carries a small whorl of new growth. Its random
+  // stream is independent of the old wood so the trunk and lower limbs
+  // remain identical across all distance tiers.
+  void leader(V3 tip, V3 direction, V3 cross, float length, float r, float light) {
+    if (layer < 2)
+      return;
+    int saved = order;
+    order += 900001;
+    lateral(tip, 1.f);
+    for (int j = -1; j <= 1; ++j) {
+      shoot(tip);
+      float reach = length * (.16f + .11f * rnd()) * (j ? .81f : 1.04f);
+      V3 end = tip + reach * (direction + cross * (j * .69f) + V3{0, .63f * rnd() - .28f, 0});
+      if (layer == 2)
+        spur(tip, end, r * .24f, .98f);
+      spray(tip, end, reach * .45f, j * 1.22f + .54f * rnd(), light * 1.12f, 2);
+      needles(tip, end, light);
+    }
+    order = saved;
   }
   // Bleached dead conifers with broken tops and a few splintered side branches.
   void snag() {
@@ -354,30 +407,33 @@ struct PineMesh {
             stem(mid, tip, r * .67f, .19f, .83f, 3, .5f, 1);
           }
           float pitch = (rnd() - .5f) * .62f;
-          spray(base, tip + radial * length * .22f, .415f * length, pitch, light, 0);
-          spray(base, tip + up * .16f * length, .34f * length, pitch + 1.38f, light, 0);
+          spray(base, tip + radial * length * .22f, .415f * length, pitch, -light, 0);
+          spray(base, tip + up * .16f * length, .34f * length, pitch + 1.38f, -light, 0);
           for (int b = 0; b < 7; b++) {
-            float f = (b + .33f * rnd()) / 7.f;
+            float f = (b + .24f + .67f * rnd()) / 7.f;
             float side = b % 2 ? 1.f : -1.f;
             V3 start = f < .5f ? base + (mid - base) * (2.f * f) : mid + (tip - mid) * (2.f * f - 1.f);
-            float l = (1.01f - .59f * f) * length * (.30f + .25f * rnd());
+            float l = (1.03f - .55f * f) * length * (.34f + .27f * rnd());
             V3 last = start + l * (radial * (.45f + .54f * rnd()) + cross * side * (.53f + .36f * rnd()) +
                                    up * (.04f + slope * .43f + .46f * rnd()));
             lateral(start, f);
             if (layer == 2)
-              stem(start, last, r * .43f, .11f, .91f, 3);
-            spray(start, last, .378f * l, side * (rnd() - .75f), light, b % 3 == 0 ? 0 : 1);
-            spray((start + last) * .5f, last + (last - start) * .26f, .251f * l, side * (.71f + rnd()),
+              stem(start, last, r * .39f, .17f, .91f, 3);
+            spray(start, last, .36f * l, side * (rnd() - .75f), light, b % 3 == 0 ? 0 : 1);
+            spray((start + last) * .5f, last + (last - start) * .26f, .287f * l, side * (.71f + rnd()),
                   light * 1.13f, 2);
             for (int k = -1; k <= 1; k += 2) {
-              V3 shootBase = start + (last - start) * (.37f + .19f * rnd());
+              V3 shootBase = start + (last - start) * (.39f + k * .12f + .23f * rnd());
               V3 out =
-                  shootBase + (last - start) * .43f + l * (cross * (k * .24f) + up * (rnd() * .47f - .08f));
+                  shootBase + (last - start) * .49f + l * (cross * (k * .32f) + up * (rnd() * .62f - .21f));
               shoot(shootBase);
-              spray(shootBase, out, .166f * l, side * rnd(), light * 1.21f, 2);
+              if (layer == 2)
+                spur(shootBase, out, r * .21f, .98f);
+              spray(shootBase, out, .188f * l, side * rnd() + k * .86f, light * 1.21f, 2);
               needles(shootBase, out, light);
             }
           }
+          leader(tip, simd_normalize(tip - mid), cross, length, r, light);
         }
       }
       ends[layer] = indices.size();
@@ -410,9 +466,10 @@ struct CrownAtlas {
       V2 base = {251, 506}, tip = {257, 75};
       stroke(base, tip, 3);
       for (int j = 0; j < 13; j++) {
-        float t = (.5f + j) / 13, side = (j % 2 ? 1.f : -1.f);
+        float t = (.33f + j + .38f * hash(j, type, 16)) / 13, side = (j % 2 ? 1.f : -1.f);
         V2 start = base + (tip - base) * t;
-        V2 end = start + V2{side * (85 + 117 * sinf(t * 3.14f)), -38 - 65 * hash(j, 81)};
+        V2 end = start + V2{side * (70 + 135 * sinf(t * 3.14f)) * (.77f + .37f * hash(j, type, 92)),
+                            -35 - 69 * hash(j, type, 81)};
         stroke(start, end, 1);
         int count = type ? 18 : 12;
         for (int k = 0; k < count; k++) {
@@ -420,7 +477,7 @@ struct CrownAtlas {
           float a = hash(i, 24) * 5.4f - .53f;
           V2 p = start + (end - start) * ((k + .23f) / count) + V2{cosf(a), sinf(a)} * 17.f;
           V2 axis = {cosf(a), sinf(a)}, cross = {-axis.y, axis.x};
-          float length = 14 + 16 * hash(i, 23), width = length * (.38f + .34f * hash(i, 77));
+          float length = 15 + 16 * hash(i, 23), width = length * (.35f + .31f * hash(i, 77));
           V3 pigment = {86 + 50 * hash(i, 73), 107 + 41 * hash(i, 224), 41 + 28 * hash(i, 20)};
           pigment *= .53f + .67f * hash(i, 181);
           for (int dz = -37; dz <= 37; dz++)
@@ -442,10 +499,12 @@ struct CrownAtlas {
     for (int y = 0; y < 256; ++y)
       for (int x = 0; x < 256; ++x) {
         float u = (x - 128) / 124.f, t = (250.f - y) / 245.f;
-        float lobe = .79f + .16f * sinf(31.f * t - fabsf(u) * 3.3f) + .032f * sinf(101.f * t);
-        if (t < 0 || t > 1 || fabsf(u) > std::max(.016f, lobe * sinf(3.14159f * t)))
+        float angle = 29.f * t - fabsf(u) * 3.6f + u * .59f;
+        float lobe = .74f + .18f * sinf(angle) + .036f * sinf(111.f * t + u * 19.f);
+        float breadth = 1.f - fabsf(2.f * t - 1.f);
+        if (t < 0 || t > 1 || fabsf(u) > std::max(.016f, lobe * breadth))
           continue;
-        float veins = fabsf(u) < .023f ? .24f : .068f * cosf(31.f * t - fabsf(u) * 3.3f);
+        float veins = fabsf(u) < .023f ? .21f : .085f * powf(.5f + .5f * sinf(angle), 11.f);
         pixels[(768 + y) * size + x + 768] =
             color(V3{104, 137, 52} * (.88f + .13f * u + veins + .083f * hash(x, y)));
       }

@@ -135,14 +135,16 @@ inline int film(bool contact, NSString *path, const char *logPath = nullptr, boo
           V2 q = buck.pos + Wildlife::direction(buck.heading) * .13f;
           pointAt(V3{q.x, e.land.y(q.x, q.y) + .92f, q.y}, 9.f, 6.f);
         } else if (motion && shot == 3) {
-          // Keep the camera still as the gust crosses the canopy.
-          p.zoom = 1.12f;
+          // Follow the fork up into the light, then hold on the finer twigs.
+          float rise = smooth(0.f, .67f, u);
+          p.pitch = rad * (34 + 16 * rise);
+          p.zoom = 1.35f + 2.1f * rise;
         } else if (motion && shot == 4) {
-          p.yaw = rad * (205 + 4 * t);
-          p.pitch = rad * (58 + 3 * t);
-          p.zoom = 1.03f;
+          p.yaw = rad * (204 + 5 * t);
+          p.pitch = rad * (62 + 9 * t);
+          p.zoom = 1.57f + 1.32f * t;
         } else if (motion && shot == 6) {
-          pointAt(e.cinnamon.focus(e.land), 11.6f, 4.f);
+          pointAt(e.cinnamon.focus(e.land) - V3{0, .024f, 0}, 12.22f, 5.f);
         } else if (motion && shot == 7) {
           pointAt(e.squirrels.focus(e.land, p), 8.5f + 1.8f * t, 8.f);
         } else if (motion && shot == 8) {
