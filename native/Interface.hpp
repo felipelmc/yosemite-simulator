@@ -206,6 +206,11 @@ struct UI {
         ly = y - 20;
         y -= 6;
       }
+      if (i == forestStop) {
+        lx = x - 23;
+        ly = y + 54;
+        x += 7;
+      }
       if (i >= 4 || i == 2) {
         NSBezierPath *leader = [NSBezierPath bezierPath];
         [leader moveToPoint:NSMakePoint(x, y)];
@@ -235,7 +240,7 @@ struct UI {
       pill(left + mw - 245, line, 132, selection == -2 ? @"Remover destino" : @"Marcar destino", Mark);
       pill(left + mw - 104, line, 104, @"Ir até lá", Teleport, true);
     } else
-      label(@"Clique no mapa para escolher um destino ou use as teclas de 1 a 9.", left, line + 6, mw, 13,
+      label(@"Clique no mapa para escolher um destino ou use as teclas de 0 a 9.", left, line + 6, mw, 13,
             NSColor.whiteColor);
   }
   void settings(Engine &e, Ambience &a, float w, float h) {
@@ -249,17 +254,17 @@ struct UI {
     control(x + width - 100, y, @"xmark", Close);
     label(@"EXPLORAÇÃO LIVRE", x, y + 46, 300, 10, ink(0xfedba5), false, false, 2);
     NSArray *keys = @[
-      @"W A S D", @"Shift", @"Espaço", @"E", @"Mouse", @"B  /  Roda", @"M  /  1 a 9", @"C  /  H", @"T  /  F",
-      @"L", @"Esc"
+      @"W A S D", @"Shift", @"Espaço", @"E", @"Mouse", @"B  /  Roda", @"M  /  0 a 9", @"C  /  H", @"T  /  F",
+      @"L", @"G", @"I", @"Esc"
     ];
     NSArray *desc = @[
       @"Caminhar", @"Correr", @"Pular ou frear", @"Montar ou descer da bicicleta",
       @"Clique para olhar livremente", @"Binóculos e zoom", @"Mapa e viagem rápida",
       @"Fotografar e ocultar painel", @"Clima e tela cheia", @"Limpar gotas da lente",
-      @"Soltar o mouse ou pausar"
+      @"Mover ou parar o sol", @"Luz indireta", @"Soltar o mouse ou pausar"
     ];
-    float row = (height - 179) / 11;
-    for (int i = 0; i < 11; i++) {
+    float row = (height - 179) / keys.count;
+    for (NSUInteger i = 0; i < keys.count; i++) {
       label(keys[i], x, y + 86 + i * row, 88, 13, ink(0xffdfae));
       label(desc[i], x + 86, y + 86 + i * row, 212, 13, ink(0xf1f4ef));
     }
@@ -275,7 +280,7 @@ struct UI {
     pill(r + 56, y + 192, 126,
          a.enabled ? [NSString stringWithFormat:@"Som   %.0f%%", a.volume * 100] : @"Desligado", Sound);
     pill(r + 191, y + 192, 48, @"+", More);
-    pill(r, y + 246, 239, a.birds ? @"Aves   ·   Ocasionais" : @"Aves   ·   Desligadas", Bird);
+    pill(r, y + 246, 239, a.birds ? @"Som das aves   ·   Ocasional" : @"Som das aves   ·   Desligado", Bird);
     pill(r, y + 296, 239, e.drops.enabled ? @"Gotas na lente   ·   Sim" : @"Gotas na lente   ·   Não",
          Droplets);
     pill(r, y + 346, 239, @"Mapa e viagem rápida", Map);

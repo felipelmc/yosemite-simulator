@@ -46,13 +46,15 @@ struct Stop {
 };
 constexpr Stop spots[] = {{6520, 11938, 72, 5, 72, "Tunnel View", "YOSEMITE VALLEY"},
                           {7848, 11783, 64, 7, 64, "Valley View", "RIO MERCED"},
-                          {10556, 10937, 344, 26, 344, "El Capitan", "EL CAPITAN MEADOW"},
+                          {10556, 10937, 344, 11, 344, "El Capitan", "EL CAPITAN MEADOW"},
                           {13977, 8889, 345, 14, 345, "Yosemite Falls", "YOSEMITE CREEK"},
                           {17718, 8366, 52, 7, 52, "Mirror Lake", "TENAYA CANYON"},
                           {18108, 10632, 84, 17, 84, "Vernal Fall", "MIST TRAIL"},
                           {15609, 10273, 51, 0, 51, "Glacier Point", "SIERRA NEVADA"},
                           {15717, 9473, 86, 3, 86, "Curry Village", "CABANAS DO VALE"},
-                          {18172, 10615, 109, 13, 105, "Mist Trail", "BASE DE VERNAL FALL"}};
+                          {18172, 10615, 109, 13, 105, "Mist Trail", "BASE DE VERNAL FALL"},
+                          {6631, 11898, 232, 5, 72, "Pinheiral", "BOSQUE DE TUNNEL VIEW"}};
+constexpr int forestStop = 9;
 constexpr int stopCount = sizeof(spots) / sizeof(Stop);
 struct Cabin {
   float x, z, half;
@@ -329,6 +331,7 @@ struct Walker {
     auto &s = spots[i];
     warp(l, s.x, s.z, s.angle, s.pitch);
   }
+  int photoAnchor() const { return nearest == forestStop ? 0 : nearest; }
   float range(int i) const { return hypotf(x - spots[i].x, z - spots[i].z); }
   void locate() {
     for (int i = 0; i < stopCount; ++i)

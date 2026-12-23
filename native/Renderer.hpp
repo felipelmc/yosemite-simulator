@@ -4,6 +4,7 @@
 #import <ImageIO/ImageIO.h>
 #include "Details.hpp"
 #include "Elements.hpp"
+#include "Forest.hpp"
 #include <map>
 #include <memory>
 
@@ -18,7 +19,7 @@ constexpr auto finalFormat = MTLPixelFormatBGRA8Unorm_sRGB;
 constexpr auto zformat = MTLPixelFormatDepth32Float;
 struct Frame {
   V4 eye, forward, right, up, light, haze, sun, photo, exposure, params, shadowX, shadowY, shadowZ, anchor,
-      flow, phase, pool, visitor;
+      flow, phase, pool, visitor, field;
   std::array<V4, 12> contacts, prints;
 };
 inline NSString *ns(const std::string &s) {
@@ -54,7 +55,37 @@ struct Batch {
   Buffer buf = nil;
   int count = 0;
 };
+#include "Bounce.hpp"
+#include "Scans.hpp"
+#include "Wildlife.hpp"
 struct Engine {
+  Bounce bounce;
+  Wildlife fauna;
+  Batch animals;
+  Scans scans;
+  float daylight = 0;
+  bool sunsetRun = false;
+  float sunDirection = 1;
+  float sunset() const { return weather == 1 ? 1.f : weather == 2 ? 0.f : daylight; }
+  void toggleSun() {
+    if (!sunsetRun) {
+      daylight = sunset();
+      if (daylight > .999f)
+        sunDirection = -1;
+      else if (daylight < .001f)
+        sunDirection = 1;
+      weather = 0;
+    }
+    sunsetRun = !sunsetRun;
+    refresh = true;
+  }
+  void climate() {
+    weather = (weather + 1) % 3;
+    sunsetRun = false;
+    daylight = 0;
+    sunDirection = 1;
+    refresh = true;
+  }
   std::string dir;
   Land land;
   Walker player;
@@ -71,9 +102,16 @@ struct Engine {
   Pipeline horizons;
   LensWater drops;
   double shadowTime = -1;
+  V4 cachedX{}, cachedY{}, cachedZ{};
   Air conditions() const { return Air(land, player, time, weather); }
   void advance(double dt) {
     time += dt;
+    fauna.advance(land, player, dt);
+    if (sunsetRun) {
+      daylight = clamp(daylight + float(dt) * sunDirection / 68.f, 0.f, 1.f);
+      if (daylight >= 1.f || daylight <= 0.f)
+        sunDirection = -sunDirection;
+    }
     if (weather != 2)
       for (auto &mark : player.prints)
         mark.w = 0;
@@ -81,6 +119,11 @@ struct Engine {
   }
   Batch village, bike, steps;
   vector<Stone> outcrops;
+  struct Crown {
+    Buffer mesh = nil, indices = nil;
+    int counts[4]{};
+  };
+  std::array<Crown, PineMesh::variants> pines;
   Batch local[12], model[4];
   int lastX = -999, lastZ = -999, weather = 0;
   double time = 0;
@@ -98,6 +141,7 @@ struct Engine {
     lib = [gpu newLibraryWithSource:text options:nil error:&e];
     if (!lib)
       fail(e.localizedDescription);
+    bounce.load(gpu, lib);
     terrain = pipeline(@"landVertex", @"landFragment");
     sky = pipeline(@"fullscreen", @"skyFragment");
     plant = pipeline(@"foliageVertex", @"foliageFragment");
@@ -166,7 +210,17 @@ struct Engine {
     bike = {buffer(rider.vertices), int(rider.vertices.size())};
     makeGrid();
     makeDrops();
+    scans.load(*this);
     forest = buffer(land.trees);
+    for (int variant = 0; variant < PineMesh::variants; variant++) {
+      PineMesh pine;
+      pine.grow(variant);
+      auto &dst = pines[variant];
+      dst.mesh = buffer(pine.vertices);
+      dst.indices = buffer(pine.indices);
+      for (int i = 0; i < 4; i++)
+        dst.counts[i] = pine.ends[i];
+    }
     player.spawn(land, 0);
     fprintf(stderr, "Metal %s · %zu trees · %d terrain triangles\n", gpu.name.UTF8String, land.trees.size(),
             ixCount / 3);
@@ -364,13 +418,12 @@ struct Engine {
           dab(x, z, h * .29f, 120);
           dab(x + h * .32f, z - h * .23f, h * .32f, 82);
         }
-        if (range > 149)
+        if (range > 152)
           continue;
         v[1].push_back(tree);
-        if (range > 105)
+        if (range > 65)
           continue;
-        if (range <= 65)
-          land.solid.push_back({x, z, h * (.012f + .008f * tree.info.z)});
+        land.solid.push_back({x, z, h * (.012f + .008f * tree.info.z)});
         // Tapered, terrain-following roots. All randomness belongs to the tree.
         if (h > 9 && range < 53) {
           float r = h * (.0116f + .008f * tree.info.z);
@@ -385,24 +438,6 @@ struct Engine {
               first = last;
               az += .37f * (hash(k, j, segment) - .5f);
             }
-          }
-        }
-        float start = .12f + tree.info.w * .32f;
-        for (int b = 0; b < 90; b++) {
-          if (range > 65 && b % 3 != 0)
-            continue;
-          float u = b / 90.f, height = lerp(start, .99f, u);
-          float length = h * (.08 + .11 * hash(k, b, 1)) * sqrtf(1 - u);
-          float a = b * 2.4f + tree.info.x;
-          for (int j = 0; j < 4; j++) {
-            bool persistent = (b % 3 == 0 && j % 2 == 0);
-            if (range > 65 && !persistent)
-              continue;
-            float s = j * .22f, r = length * (1.04f - s * .5f);
-            v[4].push_back(
-                {{x + s * length * cosf(a), y + height * h - s * .08f * length, z + s * length * sinf(a), r},
-                 {a + (.33f - .66f * (j % 2)) * s, -.48f + .66f * hash(b, k, 6) + u * .23f,
-                  float(v[1].size() - 1), (persistent ? 2.f : 0.f) + .72f + .58f * hash(k, b, 10)}});
           }
         }
       }
@@ -599,6 +634,8 @@ struct Engine {
           }
         }
       }
+    bounce.scatter(gpu, land, lightCenter, v);
+    scans.scatter(*this, cx, cz, v[5], dab);
     tex[31] = data(1024, 1024, MTLPixelFormatR8Unorm, roots.data(), 1);
     tex[24] = data(1024, 1024, MTLPixelFormatR8Unorm, shade.data(), 1);
     for (int i = 1; i < 12; i++)
@@ -606,8 +643,10 @@ struct Engine {
   }
 
   Frame frame(int width, int height) {
-    bool dusk = weather == 1, snow = weather == 2;
-    float az = (dusk ? 276 : 232) * rad, alt = (dusk ? 9 : 43) * rad;
+    bool snow = weather == 2;
+    float phase = sunset();
+    float dusk = smooth(.17f, 1.f, phase);
+    float az = lerp(232, 276, phase) * rad, alt = lerp(43, 9, phase) * rad;
     V3 sun = {cosf(alt) * sinf(az), sinf(alt), -cosf(alt) * cosf(az)};
     V3 sunX = simd_normalize(simd_cross(sun, V3{0, 1, 0}));
     V3 sunY = simd_cross(sunX, sun);
@@ -620,7 +659,8 @@ struct Engine {
       right = side * cosf(player.roll) - up * sinf(player.roll);
       up = up * cosf(player.roll) + side * sinf(player.roll);
     }
-    auto &a = spots[player.nearest];
+    int anchor = player.photoAnchor();
+    auto &a = spots[anchor];
     float aspect = width / (float)height;
     float focal = player.zoom / tanf(clamp(46.f / aspect + 2.7f, 22.f, 40.f) * rad);
     float cutoff[] = {.816, .506, .607, .59, .474, 0, .954, 0, 0};
@@ -656,21 +696,22 @@ struct Engine {
       f.prints[idx].w *= smooth(0.f, 4.f, float(k + 1) - fraction);
     }
     f.eye = vec(player.eye(), time);
+    f.field = vec(bounce.origin, bounce.enabled ? 1.f : 0.f);
     float gap = 10000;
     for (int j = 0; j < stopCount; j++)
-      if (j != player.nearest)
-        gap = std::min(gap, player.range(j) - player.range(player.nearest));
+      if (j != anchor && j != forestStop)
+        gap = std::min(gap, player.range(j) - player.range(anchor));
     f.forward = vec(front, smooth(0, 390, gap));
     f.right = vec(right, focal / aspect);
     f.up = vec(up, focal);
     f.light = vec(sun, az);
-    f.sun = snow ? V4{.13, .135, .14, 1} : dusk ? V4{1.34, .65, .29, 1} : V4{1.82, 1.544, 1.184, 1};
-    f.haze = snow   ? V4{.53, .60, .69, .00027}
-             : dusk ? V4{.53, .36, .33, .000115}
-                    : V4{.42, .55, .71, .000061};
+    f.sun =
+        snow ? V4{.13, .135, .14, 1} : V4{1.82, 1.544, 1.184, 1} * (1 - dusk) + V4{1.34, .65, .29, 1} * dusk;
+    f.haze = snow ? V4{.53, .60, .69, .00027}
+                  : V4{.42, .55, .71, .000061} * (1 - dusk) + V4{.53, .36, .33, .000115} * dusk;
     f.photo = {a.x, land.y(a.x, a.z) + 1.69f, a.z, a.anchor * rad};
-    f.exposure = {snow ? 1.53f : dusk ? .74f : .91f, float(dusk), float(snow), float(player.nearest)};
-    f.params = {0, plane, 0, cutoff[player.nearest]};
+    f.exposure = {snow ? 1.53f : lerp(.91f, .74f, dusk), dusk, float(snow), float(anchor)};
+    f.params = {0, plane, 0, cutoff[anchor]};
     // Keep the shadow grid on world-space texels when the scenery cell changes.
     auto shadowAxis = [&](V3 axis) {
       double texels = .5 * tex[16].width;
@@ -736,6 +777,8 @@ struct Engine {
         [enc setFragmentTexture:tex[i] atIndex:i];
       }
     if (pass != 2) {
+      bounce.bind(enc);
+      [enc setFragmentTexture:skies[1] atIndex:35];
       [enc setRenderPipelineState:sky];
       [enc setDepthStencilState:always];
       [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
@@ -749,7 +792,7 @@ struct Engine {
     [enc setFragmentBytes:&kind length:4 atIndex:2];
     [enc setVertexBuffer:model[0].buf offset:0 atIndex:3];
     [enc setVertexBuffer:forest offset:0 atIndex:1];
-    [enc setVertexBuffer:(local[1].count ? local[1].buf : forest) offset:0 atIndex:4];
+    [enc setVertexBuffer:pines[0].mesh offset:0 atIndex:4];
     float sx = sinf(player.yaw), sz = -cosf(player.yaw);
     // Bound the horizontal footprint of all four viewport rays, including
     // bike roll, binocular zoom and the extra margin in the reflection pass.
@@ -782,7 +825,54 @@ struct Engine {
               vertexCount:d2 < sq(307) ? 18 : 6
             instanceCount:n];
     }
-    const int lengths[] = {0, 6 * 16 * 5, 324, 12, 6};
+    // Bucket by actual distance and variant. Mesh detail is a prefix, so
+    // silhouettes don't change at the boundaries. Reflect and cast the same trees.
+    if (local[1].count) {
+      vector<Instance> buckets[PineMesh::variants][4];
+      auto plants = (const Instance *)local[1].buf.contents;
+      for (int i = 0; i < local[1].count; i++) {
+        auto &ob = plants[i];
+        float x = ob.pos.x - player.x, z = ob.pos.z - player.z, d2 = x * x + z * z;
+        if (d2 > sq(142))
+          continue;
+        if (pass != 2 && nearAxis > 0 &&
+            fabsf(x * sz - z * sx) * nearAxis - (x * sx + z * sz) * lateral >
+                (1.f + .59f * ob.pos.w) * hypotf(nearAxis, lateral))
+          continue;
+        int tier = d2 < sq(14) ? 3 : d2 < sq(34) ? 2 : d2 < sq(72) ? 1 : 0;
+        buckets[int(ob.info.w * PineMesh::variants) % PineMesh::variants][tier].push_back(ob);
+      }
+      vector<Instance> list;
+      list.reserve(local[1].count);
+      for (auto &group : buckets)
+        for (auto &bucket : group)
+          list.insert(list.end(), bucket.begin(), bucket.end());
+      if (!list.empty()) {
+        kind = 4;
+        [enc setVertexBytes:&kind length:4 atIndex:2];
+        [enc setFragmentBytes:&kind length:4 atIndex:2];
+        [enc setVertexBuffer:buffer(list) offset:0 atIndex:1];
+        int first = 0;
+        for (int k = 0; k < PineMesh::variants; k++) {
+          auto &shape = pines[k];
+          [enc setVertexBuffer:shape.mesh offset:0 atIndex:4];
+          for (int tier = 0; tier < 4; tier++) {
+            int n = buckets[k][tier].size();
+            if (!n)
+              continue;
+            [enc setVertexBufferOffset:sizeof(Instance) * first atIndex:1];
+            [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+                            indexCount:shape.counts[tier]
+                             indexType:MTLIndexTypeUInt32
+                           indexBuffer:shape.indices
+                     indexBufferOffset:0
+                         instanceCount:n];
+            first += n;
+          }
+        }
+      }
+    }
+    const int lengths[] = {0, 6 * 16 * 5, 324, 12, 0};
     for (kind = 1; kind <= 11; kind++) {
       if (kind == 9)
         [enc setVertexBuffer:model[3].buf offset:0 atIndex:3];
@@ -807,6 +897,12 @@ struct Engine {
                            : kind >= 5  ? model[kind - 5].count
                                         : lengths[kind])
             instanceCount:b.count];
+    }
+    scans.draw(enc, pass);
+    if (animals.count) {
+      [enc setRenderPipelineState:pass == 2 ? detailShadow : detail];
+      [enc setVertexBuffer:animals.buf offset:0 atIndex:1];
+      [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:animals.count];
     }
     if (hypotf(18142 - player.x, 10622 - player.z) < 340) {
       [enc setRenderPipelineState:pass == 2 ? detailShadow : detail];
@@ -877,14 +973,25 @@ struct Engine {
     }
     if (updateCells)
       scatter();
+    const auto &faunaMesh = fauna.mesh(land, player, time);
+    animals = faunaMesh.empty() ? Batch{} : Batch{buffer(faunaMesh), int(faunaMesh.size())};
     auto f = frame(w, h);
-    tex[13] = skies[weather];
-    tex[14] = photos[std::min(6, player.nearest)];
+    tex[13] = skies[weather == 2 ? 2 : 0];
+    tex[14] = photos[std::min(6, player.photoAnchor())];
     Command cmd = [queue commandBuffer];
-    if (refresh || time - shadowTime >= 1. / 15. - 1e-6 || time < shadowTime) {
+    if (refresh || time - shadowTime >= 1. / (sunsetRun ? 30. : 15.) - 1e-6 || time < shadowTime) {
+      cachedX = f.shadowX;
+      cachedY = f.shadowY;
+      cachedZ = f.shadowZ;
       shadowTime = time;
       scene(cmd, f, nil, tex[16], 2);
+      bounce.solve(cmd, f, tex);
       refresh = false;
+    } else {
+      // Reuse the exact projection which wrote the cached shadow texture.
+      f.shadowX = cachedX;
+      f.shadowY = cachedY;
+      f.shadowZ = cachedZ;
     }
     if (f.anchor.w > .5)
       scene(cmd, f, tex[17], reflectionZ, 1);
@@ -933,7 +1040,7 @@ struct Engine {
     [cmd commit];
     return cmd;
   }
-  void capture(NSString *path, int w = 1800, int h = 1060) {
+  vector<uint8_t> capture(NSString *path, int w = 1800, int h = 1060) {
     auto desc =
         [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:finalFormat width:w height:h mipmapped:NO];
     desc.storageMode = MTLStorageModeShared;
@@ -965,5 +1072,6 @@ struct Engine {
     CGColorSpaceRelease(color);
     if (!ok)
       throw std::runtime_error("Failed to save capture");
+    return rgba;
   }
 };

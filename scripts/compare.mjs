@@ -2,9 +2,20 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-const [before, after, output = 'capturas/Yosemite-2.3.html'] = process.argv.slice(2)
-if (!before || !after) throw new Error('node scripts/compare.mjs <2.2> <2.3> [output.html]')
-const frames = [
+const living = process.argv[2] === '--living'
+const [left, right] = living ? ['2.3', '2.4'] : ['2.2', '2.3']
+const [before, after, output = 'capturas/Yosemite-' + right + '.html'] = process.argv.slice(living ? 3 : 2)
+if (!before || !after) throw new Error('node scripts/compare.mjs [--living] <before> <after> [output.html]')
+const frames = (living ? [
+  ['forest','Pinheiral','0','Veja o tronco caído no primeiro plano. O solo recebe a sombra dos galhos e luz refletida nas superfícies ao redor.'],
+  ['needles','Entre as copas','0','Com a câmera apontada para cima, procure as ramificações contra o céu. O vento move os galhos a partir do tronco.'],
+  ['herd','El Capitan Meadow','3','Três veados-mula ocupam o prado. No aplicativo, observe o que acontece quando você se aproxima.'],
+  ['portrait','O macho do grupo','3','A mesma encosta, vista de perto. Use B para observar os cervos de longe.'],
+  ['granite','Na base de Vernal Fall','9','Compare as bordas, as rachaduras e o brilho úmido dos blocos atingidos pelos respingos.'],
+  ['timber','Madeira caída','0','Aproxime-se do tronco bifurcado e observe as diferenças entre a casca, a madeira exposta e a superfície gasta.'],
+  ['bank','Valley View','2','Observe a silhueta das árvores e como os galhos aparecem também no reflexo do rio.'],
+  ['dusk','Curry Village','8','No mesmo entardecer, veja as cores sob as varandas e junto às janelas. A tecla I alterna a luz indireta no jogo.']
+] : [
   ['place5','Vernal Fall','6','A queda se abre em canais. Observe o relevo do paredão à esquerda e a espuma entre as pedras.'],
   ['woods','Entre os pinheiros','1','Repare nas faixas pretas dos troncos à esquerda, nos galhos ao fundo e na luz entre as árvores.'],
   ['place1','Valley View','2','Siga a margem oposta até a borda da imagem. As moitas chegam mais longe e o reflexo acompanha a curva do rio.'],
@@ -13,7 +24,7 @@ const frames = [
   ['camp','Curry Village','8','Ao entardecer, os chalés têm cortinas, venezianas e luzes de intensidades diferentes. Compare também a campainha.'],
   ['tents','Acampamento','8','As dobras da lona, as varandas e os objetos de uso cotidiano dão escala às tendas.'],
   ['snow','Primeira neve','8','O mesmo caminho em outra estação. Observe as sombras nos degraus e os arbustos cobertos pela neve.']
-].map(([id, title, key, note]) => ({
+]).map(([id, title, key, note]) => ({
   title, key, note, images: [before, after].map(dir =>
     'data:image/jpeg;base64,' + readFileSync(join(dir, id + '.jpg')).toString('base64'))
 }))
@@ -48,11 +59,11 @@ footer{margin-top:14px;gap:5px;flex-wrap:wrap;border-top:1px solid #354541;paddi
 <div class="nav"><span id="counter"></span><button id="prev" aria-label="Vista anterior">←</button>
 <select id="scenes" aria-label="Escolher vista"></select><button id="next" aria-label="Próxima vista">→</button></div></header>
 <div id="scene"><img id="fresh"><img id="old"><span id="seam"></span>
-<div class="tag left">Antes · 2.2</div><div class="tag right">Depois · 2.3</div>
+<div class="tag left">Antes · ${left}</div><div class="tag right">Depois · ${right}</div>
 <input type="range" aria-label="Porcentagem da vista anterior" id="split" min="0" max="100" step=".1" value="48"></div>
 <div class="row"><p id="note" aria-live="polite"></p><div class="tools"><button data-at="100">Antes</button><button data-at="50">Dividir</button><button data-at="0">Depois</button></div></div>
 <footer><span>Arraste a divisória sobre a imagem. Cada par usa o mesmo enquadramento no aplicativo.</span>
-<a href="https://github.com/felipelmc/yosemite-simulator/blob/v2.3.0/public/fontes.txt">Fontes e licenças · Felipe Lamarca</a></footer></main>
+<a href="https://github.com/felipelmc/yosemite-simulator/blob/v${right}.0/public/fontes.txt">Fontes e licenças · Felipe Lamarca</a></footer></main>
 <script>
 const frames=${JSON.stringify(frames)}
 const el=id=>document.getElementById(id), select=el('scenes'), slider=el('split')
@@ -73,8 +84,8 @@ function show(i){
   el('note').textContent=f.note
   el('old').src=f.images[0]
   el('fresh').src=f.images[1]
-  el('old').alt=f.title+' na versão 2.2'
-  el('fresh').alt=f.title+' na versão 2.3'
+  el('old').alt=f.title+' na versão ${left}'
+  el('fresh').alt=f.title+' na versão ${right}'
 }
 frames.forEach((f,i)=>select.add(new Option(f.title,i)))
 select.onchange=()=>show(+select.value)

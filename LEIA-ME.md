@@ -1,10 +1,23 @@
 # Yosemite Simulator
 
-[English](README.md) · [Baixar para macOS](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.3.0/Yosemite-2.3-macOS-arm64.zip) · [Comparar as versões](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.3.0/Yosemite-2.3.html) · [Luz no vale em 36 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.3.0/Yosemite-2.3.mp4) · [Passeio pelo vale em 54 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.1.0/Yosemite-Simulator.mp4)
+[English](README.md) · [Baixar para macOS](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.4.0/Yosemite-2.4-macOS-arm64.zip) · [O vale ganha vida · 36 s](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.4.0/Yosemite-2.4.mp4) · [Comparar 2.3 e 2.4](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.4.0/Yosemite-2.4.html) · [Comparar 2.2 e 2.3](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.3.0/Yosemite-2.3.html) · [Luz no vale em 36 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.3.0/Yosemite-2.3.mp4) · [Passeio pelo vale em 54 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.1.0/Yosemite-Simulator.mp4)
 
-![Vernal Fall e os degraus de granito](capturas/v2.3/place5.jpg)
+[![Três veados-mula na clareira de El Capitan](capturas/v2.4/herd.jpg)](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.4.0/Yosemite-2.4.mp4)
 
 Quando fui à Califórnia, nevou tanto que não consegui visitar Yosemite. Fiz este simulador para poder explorar o vale no meu ritmo.
+
+## Por onde começar na versão 2.4
+
+Pressione **3** e fique parado. Enquanto dois veados-mula pastam, um deles pode levantar a cabeça e olhar para você. Use **B** para observar o grupo sem se aproximar. Se você chegar perto, cada animal escolhe uma direção de fuga. Quando o grupo dispara, os dois corvos acima do prado ganham altura. Por enquanto, esse encontro acontece só em El Capitan Meadow.
+
+| No pinheiral | Na base da queda |
+| --- | --- |
+| ![Fachos de luz no chão do bosque](capturas/v2.4/forest.jpg) | ![Blocos molhados junto à queda](capturas/v2.4/granite.jpg) |
+| **0** leva à clareira perto de Tunnel View. Contorne o tronco caído e olhe para cima. Repare no espaço entre os galhos. | Em **9**, olhe para baixo e à direita. Observe como a água destaca as fendas nas pedras. |
+
+Em **8**, use **G** para acelerar a tarde e pressione outra vez para parar o sol. Ao escurecer, observe o chão das varandas. A tecla **I** alterna a luz indireta e permite comparar o mesmo instante.
+
+[Compare oito vistas das duas versões](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.4.0/Yosemite-2.4.html) ou [assista à demonstração de 36 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.4.0/Yosemite-2.4.mp4). Os [detalhes técnicos e os testes](REALISMO.md) explicam até onde vão as árvores 3D, a iluminação e a fauna. As duas rochas e o tronco vêm de [escaneamentos da Poly Haven feitos na África do Sul](SCANS.md).
 
 ## O que mudou na versão 2.3
 
@@ -46,6 +59,9 @@ Clique na paisagem para controlar a câmera. Caminhe com **W A S D**, corra com 
 
 | Tecla | No aplicativo |
 | --- | --- |
+| 0 | Ir ao pinheiral de Tunnel View |
+| G | Mover ou parar o sol |
+| I | Ligar ou desligar a luz indireta |
 | 1 a 9 | Tunnel View, Valley View, El Capitan, Yosemite Falls, Mirror Lake, Vernal Fall, Glacier Point, Curry Village e Mist Trail |
 | M | Abrir o mapa para marcar um destino ou ir até um ponto escolhido |
 | B ou rolagem | Binóculos ou ajuste de zoom |
@@ -65,14 +81,15 @@ Com as ferramentas de linha de comando do Xcode instaladas, execute `./scripts/b
 ```sh
 saida="$(mktemp -d)"
 binario="./Yosemite.app/Contents/MacOS/Yosemite"
-"$binario" --render "$saida"  # nove vistas, clima e caminhada
+"$binario" --render "$saida"  # dez vistas, clima e caminhada
 "$binario" --test "$saida"    # janela, mapa, ajustes, recursos de som e viagem
 "$binario" --elements "$saida" # vento, respingos, água rasa, neve e capturas
+"$binario" --living "$saida"   # animais, modelos escaneados e luz indireta
 "$binario" --continuity       # comparação em 16 limites de células, com a câmera em movimento e parada
 "$binario" --benchmark        # tempo de GPU em seis cenas fora da tela
 ```
 
-A demonstração de 36 segundos pode ser gravada com `./scripts/weather-reel.sh` em um Mac com Node.js e FFmpeg com os recursos drawtext e libx264. As seis tomadas usam o motor do aplicativo. A mixagem em estéreo acompanha os dados de cada quadro.
+A demonstração de 36 segundos pode ser gravada com `./scripts/weather-reel.sh --living` em um Mac com Node.js e FFmpeg com os recursos drawtext e libx264. As seis tomadas usam o motor do aplicativo. A mixagem em estéreo acompanha os dados de cada quadro.
 
 ## Edição para navegador
 

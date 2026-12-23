@@ -3,7 +3,7 @@
 
 // Deterministic in-engine capture. No display or third-party runtime required.
 // The frame stream on stdout is raw BGRA. See scripts/demo.sh for encoding.
-inline int film(bool contact, NSString *path, const char *logPath = nullptr) {
+inline int film(bool contact, NSString *path, const char *logPath = nullptr, bool living = false) {
   constexpr int width = 1920, height = 1080, fps = 30, frames = 6 * fps;
   Engine e(MTLCreateSystemDefaultDevice(), NSBundle.mainBundle.resourcePath.UTF8String);
   auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:finalFormat
@@ -16,8 +16,8 @@ inline int film(bool contact, NSString *path, const char *logPath = nullptr) {
   vector<uint8_t> pixels(width * height * 4);
   int places[] = {0, 0, 1, 7, 5, 8, 4, 7, 6};
   std::ofstream levels;
-  const bool weather = logPath != nullptr;
-  if (weather) {
+  const bool weather = logPath != nullptr || living;
+  if (logPath) {
     levels.open(logPath);
     if (!levels)
       return 3;
@@ -27,13 +27,25 @@ inline int film(bool contact, NSString *path, const char *logPath = nullptr) {
     places[4] = 8;
     places[5] = 7;
   }
+  if (living) {
+    places[0] = forestStop;
+    places[1] = places[2] = 2;
+    places[3] = forestStop;
+    places[4] = 8;
+    places[5] = 7;
+  }
   int total = weather ? 6 : 9;
   for (int shot = 0; shot < total; shot++) {
     auto &p = e.player;
     p.spawn(e.land, places[shot]);
     e.weather = shot >= 6 ? 1 : 0;
     e.refresh = true;
-    if (weather) {
+    if (living) {
+      if (shot == 1)
+        e.time = 4.2;
+      if (shot == 5)
+        p.warp(e.land, 15721, 9474, 47, 3);
+    } else if (weather) {
       if (shot == 0)
         p.warp(e.land, 6631, 11898, 232, 15);
       if (shot == 3)
@@ -64,7 +76,44 @@ inline int film(bool contact, NSString *path, const char *logPath = nullptr) {
       @autoreleasepool {
         float u = j / float(frames - 1), t = smooth(0, 1, u);
         float forward = 0;
-        if (weather) {
+        if (living) {
+          switch (shot) {
+          case 0:
+            p.pitch = (13 - 33 * t) * rad;
+            p.yaw = (225 + 7 * t) * rad;
+            forward = .17;
+            break;
+          case 1: {
+            auto d = e.fauna.flight(e.land, 0, e.time + 1. / fps, e.fauna.climb) - p.eye();
+            p.yaw = atan2f(d.x, -d.z);
+            p.pitch = atan2f(d.y, hypotf(d.x, d.z));
+            p.zoom = 3.2f + 1.8f * sinf(u * 3.14159f);
+            break;
+          }
+          case 2: {
+            auto pos = e.fauna.herd[0].pos;
+            p.yaw = atan2f(pos.x - p.x, p.z - pos.y);
+            p.pitch = (.75f + 1.4f * t) * rad;
+            p.zoom = 4.5f - 2.95f * smooth(.05, .8, u);
+            forward = .9f * smooth(.15, .51, u) * (1 - smooth(.71, .94, u));
+            break;
+          }
+          case 3:
+            p.pitch = (24 + 41 * t) * rad;
+            p.yaw = (265 + 65 * t) * rad;
+            break;
+          case 4:
+            p.pitch = (-11 + 41 * t) * rad;
+            p.yaw = (122 - 15 * t) * rad;
+            break;
+          case 5:
+            p.pitch = rad * (1 + 2 * t);
+            p.yaw = rad * (43 + 9 * t);
+            e.daylight = smooth(.02, .91, u);
+            e.refresh = true;
+            break;
+          }
+        } else if (weather) {
           switch (shot) {
           case 0:
             p.pitch = (13 + 11 * t) * rad;
@@ -140,7 +189,7 @@ inline int film(bool contact, NSString *path, const char *logPath = nullptr) {
         e.scatter();
         p.move(e.land, 1.f / fps, forward, 0, false);
         e.advance(1. / fps);
-        if (weather) {
+        if (logPath) {
           auto air = e.conditions();
           float pan = sinf(atan2f(air.pool.x - p.x, p.z - air.pool.z) - p.yaw);
           levels << shot << " " << air.gust << " " << air.distance << " " << air.facing << " " << air.spray

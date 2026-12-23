@@ -166,3 +166,12 @@ Wind and water · Filme de 36 segundos. Montagem e capturas de Felipe Lamarca so
 
 COMPARAÇÃO DE IMAGENS E DEMONSTRAÇÃO DA VERSÃO 2.3
 Montagem e capturas locais de Felipe Lamarca sob CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). A demonstração de 36 segundos usa as fontes e adaptações indicadas na ficha da versão 2.2. A comparação mostra imagens capturadas nas versões 2.2 e 2.3 com a mesma câmera. As fotografias de referência dos relevos incluem as obras de Nitesh Aggerwal, Steffen Schmitz e Jarek Tuszyński, projetadas em 3D com mudanças de enquadramento, cor e iluminação. Os demais materiais e as referências de arquitetura estão identificados acima.
+
+FOTOGRAMETRIA E MATERIAIS DO PINHEIRAL E DE VERNAL FALL
+
+Poly Haven · CC0 · https://polyhaven.com/license
+As malhas foram simplificadas e os mapas de material foram adaptados para o simulador. As rochas e o tronco vêm de campanhas na África do Sul. O detalhe de granito é uma camada adicional.
+Namaqualand Boulder 03 · Dario Barresi e Jenelle van Heerden · https://polyhaven.com/a/namaqualand_boulder_03
+Namaqualand Boulder 06 · Greg Zaal e Jenelle van Heerden · https://polyhaven.com/a/namaqualand_boulder_06
+Dead Tree Trunk 02 · Jenelle van Heerden e Rico Cilliers · https://polyhaven.com/a/dead_tree_trunk_02
+Granite Tile 03 · Charlotte Baglioni · https://polyhaven.com/a/granite_tile_03

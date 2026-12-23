@@ -2,6 +2,45 @@
 
 [Comparar oito vistas na versão 2.2 e na 2.3](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.3.0/Yosemite-2.3.html) · [Ver Luz no vale em 36 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.3.0/Yosemite-2.3.mp4) · [Vídeo da versão 2.2](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.2.0/Yosemite-2.2.mp4) · [Controles do aplicativo](LEIA-ME.md)
 
+## Versão 2.4 · O vale ganha vida
+
+[Assista aos 36 segundos gravados no aplicativo](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.4.0/Yosemite-2.4.mp4) ou [baixe as oito comparações com a versão 2.3](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.4.0/Yosemite-2.4.html). O comparador usa as mesmas coordenadas, direção da câmera, distância focal, condições de luz e tempo de simulação em cada par. Pressione **0** no aplicativo para reproduzir a primeira vista.
+
+| Pinheiral visto de baixo | Um dos três veados-mula |
+| --- | --- |
+| ![Galhos e agulhas contra o céu](capturas/v2.4/needles.jpg) | ![Veado-mula no capim de El Capitan Meadow](capturas/v2.4/portrait.jpg) |
+
+**Copas em três dimensões.** Oito modelos de coníferas compartilham a mesma estrutura de níveis de detalhe. Galhos secos, ramificações e agulhas entram aos poucos sobre os ramos principais. A copa combina ramos modelados, superfícies curvas com texturas de folhagem e agulhas individuais nas pontas mais próximas. Entre 88 e 141 m, as imagens das árvores distantes substituem as malhas gradualmente. Ainda é possível notar cintilação nas agulhas e reconhecer padrões repetidos.
+
+**Fotogrametria.** As duas rochas e o tronco vieram de [campanhas da Poly Haven na África do Sul](SCANS.md). Os três modelos somam 17.200 triângulos. As rochas receberam uma camada de grão de granito e respondem à umidade junto à queda. O terreno continua baseado no modelo de elevação do USGS. Os escaneamentos representam objetos semelhantes aos do vale e foram posicionados para a simulação.
+
+**Fauna.** Pressione **3** e observe a reação dos três animais ao se aproximar devagar ou de bicicleta. Cada um escolhe rotas considerando velocidade e distância do visitante, terreno, árvores, água, obstáculos e posição dos demais. Depois da fuga, os animais voltam a explorar o prado. Os dois corvos seguem trajetórias de voo associadas ao prado e ganham altura quando o grupo se assusta. A simulação dos cervos fica ativa até 550 m desse ponto. Os movimentos e a pelagem são procedurais.
+
+| Meio do dia | Fim de tarde |
+| --- | --- |
+| ![Curry Village à luz do dia](capturas/v2.4/noon.jpg) | ![Luz das janelas e da varanda](capturas/v2.4/dusk.jpg) |
+
+**Iluminação global dinâmica.** Com **G**, o sol leva cerca de 68 segundos para passar do dia ao entardecer e depois volta. Pressione de novo para pausar. Use **I** para comparar a luz indireta no mesmo enquadramento. Com **T**, você volta aos três climas predefinidos.
+
+O Metal calcula uma reflexão difusa da luz em um volume de 100 × 50 × 100 m próximo à câmera. O relevo determina quando o sol fica atrás da montanha. O sistema usa células de 1,25 m com volumes aproximados das copas, troncos, rochas e cabanas. A cada atualização, até 32 mil pontos amostram 32 direções cada. A cor da luz recebida de cima e de baixo varia com o material, as sombras e a emissão das janelas. A partir de 22 m, a contribuição local se mistura com a iluminação ambiente até desaparecer aos 41 m. Esse método não resolve reflexões sucessivas nem as formas menores que a grade.
+
+### Medições no Apple M4 Pro
+
+Uma execução por versão de `--benchmark` com saída de 2560 × 1080, escala interna de 124% e 120 quadros medidos por cena após o aquecimento. Os valores são médias da GPU fora da tela. A coluna da direita inclui o novo enquadramento inicial de El Capitan, que mostra mais chão e os animais. Diferenças pequenas podem variar entre execuções.
+
+| Cena | 2.3 | 2.4 |
+| --- | ---: | ---: |
+| Tunnel View | 9,33 ms | 9,75 ms |
+| Valley View | 18,10 ms | 17,91 ms |
+| El Capitan | 10,32 ms | 12,95 ms |
+| Mirror Lake | 17,73 ms | 18,24 ms |
+| Glacier Point | 6,01 ms | 5,89 ms |
+| Mist Trail | 23,95 ms | 23,34 ms |
+
+O teste `--continuity` cruzou 16 limites de células. No pior caso, a proporção de pixels com mudança acima de 40 níveis de verde em 255 foi de 1,967% com deslocamento de 2 mm e de 0,009% com a câmera parada. Esses limites medem mudanças abruptas na troca de trecho. Eles não garantem a ausência de transições visíveis em todo o mapa.
+
+Em `--living`, o macho ficou em alerta com o visitante parado e se deslocou 6,02 m em 1,5 s após a mudança para a bicicleta. O teste também verifica se os animais voltam a se acalmar, se os modelos escaneados estão presentes e se a luz indireta altera a imagem com a câmera parada. A diferença absoluta média por canal RGB ao ligar a iluminação indireta foi de 1,39 nível em 255 no pinheiral e 1,95 em Curry Village ao entardecer. A mudança é sutil e se concentra nas superfícies próximas.
+
 ## Revisão visual da versão 2.3
 
 Para comparar as cenas, executei a mesma sequência de capturas nos dois aplicativos. O [comparador](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.3.0/Yosemite-2.3.html) contém os arquivos JPEG originais. Baixe o HTML e abra no navegador. A divisória muda apenas a porção visível de cada imagem.

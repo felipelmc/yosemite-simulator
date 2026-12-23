@@ -19,12 +19,13 @@ const hiss = decode("native/Land/spray.mp3");
 const clamp = x => Math.max(0, Math.min(1, x));
 const smooth = x => clamp(x) ** 2 * (3 - 2 * clamp(x));
 const n = rows.length * span, output = new Float32Array(n * 2);
+const streamLevel = process.argv[4] === "--living-reel" ? [0, 0, 0, 0, .23, 0] : [0, 0, .56, .42, .23, 0];
 const offsets = [.88, 2.2, 2.92, 3.53, 4.21, 4.91];
 let breeze = 0, falls = 0, mist = 0, river = 0, balance = 0, foot = -hz;
 for (const [i, row] of rows.entries()) {
   const [shot, gust, d, facing, spray, pan, k, wet] = row;
   const pressure = (.47 * Math.exp(-d * .0037) + .51 * (1 - smooth((d - 20) / 130))) * (.78 + .19 * facing);
-  const flow = [0, 0, .56, .42, .23, 0][shot];
+  const flow = streamLevel[shot];
   if (rows[i - 1]?.[0] !== shot) foot = -hz;
   else if (k > 0 && k !== rows[i - 1][6]) foot = i * span;
   for (let j = i * span; j < (i + 1) * span; ++j) {

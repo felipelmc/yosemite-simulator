@@ -202,8 +202,7 @@ static NSString *testDir = nil;
       lens = lens > 1 ? 1 : 3.5;
       break;
     case Climate:
-      e.weather = (e.weather + 1) % 3;
-      e.refresh = true;
+      e.climate();
       ui.notice((@[ @"Dia claro", @"Entardecer", @"Neve" ])[e.weather]);
       break;
     case Quality:
@@ -314,7 +313,8 @@ static NSString *testDir = nil;
     [self action:Fullscreen];
     return;
   }
-  static const int numbers[] = {18, 19, 20, 21, 23, 22, 26, 28, 25};
+  static const int numbers[] = {18, 19, 20, 21, 23, 22, 26, 28, 25, 29};
+  static_assert(sizeof(numbers) / sizeof(numbers[0]) == stopCount);
   for (int i = 0; i < stopCount; i++)
     if (numbers[i] == k) {
       [self action:Spot + i];
@@ -329,6 +329,15 @@ static NSString *testDir = nil;
   }
   keys.insert(k);
   switch (k) {
+  case 5:
+    engine->toggleSun();
+    ui.notice(engine->sunsetRun ? @"Passagem do tempo acelerada" : @"Sol em pausa");
+    break;
+  case 34:
+    engine->bounce.enabled = !engine->bounce.enabled;
+    engine->refresh = true;
+    ui.notice(engine->bounce.enabled ? @"Luz indireta ligada" : @"Luz indireta desligada");
+    break;
   case 37:
     engine->drops.clear();
     engine->drops.grace = 1.3f;
@@ -519,6 +528,29 @@ static NSString *testDir = nil;
          atomically:YES];
   }
   [view action:Close];
+  auto tap = [&](unsigned short code, NSString *key) {
+    auto event = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                  location:NSZeroPoint
+                             modifierFlags:0
+                                 timestamp:0
+                              windowNumber:view.window.windowNumber
+                                   context:nil
+                                characters:key
+               charactersIgnoringModifiers:key
+                                 isARepeat:NO
+                                   keyCode:code];
+    [view keyDown:event];
+    [view keyUp:event];
+  };
+  tap(29, @"0");
+  tap(5, @"g");
+  tap(34, @"i");
+  if (e.player.nearest != forestStop || !e.sunsetRun || e.bounce.enabled)
+    exit(20);
+  tap(5, @"g");
+  tap(34, @"i");
+  if (e.sunsetRun || !e.bounce.enabled)
+    exit(21);
   [view action:Spot + 7];
   [view action:Cycle];
   if (!e.player.cycling)
@@ -560,6 +592,10 @@ static NSString *testDir = nil;
 
 int main(int argc, char **argv) {
   @autoreleasepool {
+    if (argc == 3 && strcmp(argv[1], "--living-reel") == 0 && !isatty(fileno(stdout)))
+      return film(false, nil, argv[2], true);
+    if (argc == 3 && strcmp(argv[1], "--living-board") == 0)
+      return film(true, ns(argv[2]), nullptr, true);
     if (argc == 3 && strcmp(argv[1], "--weather-reel") == 0 && !isatty(fileno(stdout)))
       return film(false, nil, argv[2]);
     if (argc == 2 && strcmp(argv[1], "--film") == 0 && !isatty(fileno(stdout)))
@@ -569,6 +605,95 @@ int main(int argc, char **argv) {
     if (argc > 2 && strcmp(argv[1], "--test") == 0) {
       testing = true;
       testDir = ns(argv[2]);
+    }
+    if (argc == 3 && strcmp(argv[1], "--living") == 0) {
+      Engine e(MTLCreateSystemDefaultDevice(), NSBundle.mainBundle.resourcePath.UTF8String);
+      auto &p = e.player;
+      auto save = [&](std::string name) {
+        return e.capture(ns(std::string(argv[2]) + "/" + name + ".jpg"), 1920, 1080);
+      };
+      auto advance = [&](int n) {
+        while (n-- > 0)
+          e.advance(1. / 60);
+      };
+      auto compare = [&](std::string name) {
+        e.refresh = true;
+        auto on = save(name);
+        e.bounce.enabled = false;
+        e.refresh = true;
+        auto off = save(name + "-off");
+        e.bounce.enabled = true;
+        e.refresh = true;
+        double delta = 0;
+        for (size_t i = 0; i < on.size(); ++i)
+          delta += abs(int(on[i]) - int(off[i]));
+        delta /= on.size() * .75;
+        printf("%s · mean absolute indirect light change %.3f/255\n", name.c_str(), delta);
+        return delta > .08 && delta < 45;
+      };
+      p.spawn(e.land, forestStop);
+      if (!compare("forest") || !e.scans.models[2].instances.count)
+        return 61;
+      p.warp(e.land, 6629.2f, 11899, 232, -17);
+      save("timber");
+      p.warp(e.land, 18172, 10615, 121, -5);
+      save("scanned-boulders");
+      if (!e.scans.models[0].instances.count || !e.scans.models[1].instances.count)
+        return 62;
+      p.warp(e.land, 15721, 9474, 47, 3);
+      save("noon");
+      e.toggleSun();
+      advance(60 * 34);
+      if (fabsf(e.sunset() - .5f) > .001f)
+        return 63;
+      e.toggleSun();
+      float paused = e.sunset();
+      advance(60);
+      if (e.sunset() != paused)
+        return 64;
+      save("golden");
+      e.toggleSun();
+      advance(60 * 34);
+      e.toggleSun();
+      if (e.sunset() < .999f || !compare("dusk"))
+        return 65;
+      e.climate();
+      e.climate();
+      e.climate();
+      if (e.sunset() != 0 || e.sunsetRun)
+        return 66;
+      p.spawn(e.land, 2);
+      e.scatter();
+      advance(120);
+      save("herd");
+      auto &buck = e.fauna.herd[0];
+      if (buck.alert < .5f || buck.flee > 0)
+        return 67;
+      p.warp(e.land, 10552, 10931, 0, -6);
+      p.zoom = 2.25f;
+      save("portrait");
+      p.spawn(e.land, 2);
+      p.mount();
+      advance(90);
+      save("escape");
+      float distance = simd_length(buck.pos - buck.home);
+      if (buck.flee <= 0 || distance < 1 || e.fauna.climb < .1f)
+        return 68;
+      // Once danger subsides they can settle again without hitting a tree,
+      // stepping into deep water or leaving the meadow.
+      p.mount();
+      p.warp(e.land, 10556, 10969, 344, 3);
+      e.scatter();
+      for (int tick = 0; tick < 1500; tick++) {
+        e.advance(1. / 60);
+        for (auto &deer : e.fauna.herd)
+          if (!e.fauna.clear(e.land, deer.pos))
+            return 69;
+      }
+      if (buck.flee > 0 || e.fauna.climb > .1f)
+        return 70;
+      printf("Herd alert on foot, in flight on bike, buck moved %.2f m\n", distance);
+      return 0;
     }
     if (argc == 3 && strcmp(argv[1], "--elements") == 0) {
       Engine e(MTLCreateSystemDefaultDevice(), NSBundle.mainBundle.resourcePath.UTF8String);
