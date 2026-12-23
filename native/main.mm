@@ -1161,8 +1161,10 @@ int main(int argc, char **argv) {
              fixed);
       return worst > 2.f || fixed > .5f ? 43 : 0;
     }
-    if (argc == 2 && strcmp(argv[1], "--benchmark") == 0) {
+    if (argc == 2 && (!strcmp(argv[1], "--benchmark") || !strcmp(argv[1], "--benchmark-ultra"))) {
       Engine e(MTLCreateSystemDefaultDevice(), NSBundle.mainBundle.resourcePath.UTF8String);
+      if (!strcmp(argv[1], "--benchmark-ultra"))
+        e.quality = 1.5f;
       for (int i : {0, 1, 2, 4, 6, 8, 3, forestStop}) {
         bool crown = i == 3 || i == forestStop;
         if (crown) {

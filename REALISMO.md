@@ -119,22 +119,24 @@ Em **8**, partindo de um dia claro, aperte **T** duas vezes. Caminhe ou pedale u
 
 O [guia de arquitetura do parque](https://www.nps.gov/yose/learn/management/upload/senseofplace.pdf) e o [estudo histórico de Camp Curry](https://www.nps.gov/parkhistory/online_books/yose/camp_curry_clr.pdf) orientaram detalhes das tendas, das janelas e dos apoios de madeira. A distribuição das construções continua aproximada.
 
-## Testes do aplicativo 2.9
+## Testes do aplicativo 2.9.1
 
-No Apple M4 Pro, o teste sem janela usa saída de 2.560 × 1.080 e escala de renderização de 124%. Cada média abaixo considera 120 quadros depois de seis de aquecimento. Os dois últimos pontos usam os atalhos de observação das copas com a câmera parada. Nos outros pontos, o visitante corre em frente. A coluna ciclo inclui simulação, envio dos comandos e espera pela GPU. O tempo na tela varia com a resolução e a carga do Mac.
+O [renderizador Metal](native/Renderer.hpp) compartilha vértices que têm a mesma posição, a mesma normal e as mesmas coordenadas de textura. A ordem dos triângulos permanece intacta. Para pedras, samambaias, touceiras e mudas, ele verifica se o objeto inteiro está fora do enquadramento antes de enviá-lo à GPU. A imagem refletida usa os limites da câmera espelhada. Objetos atrás do visitante ainda podem projetar sombras à frente dele.
+
+No Apple M4 Pro, o teste sem janela usa saída de 2.560 × 1.080 e escala Ultra de 150%, equivalente a 3.840 × 1.620 pixels internos. Cada média abaixo considera 120 quadros depois de seis de aquecimento. Os dois últimos pontos usam os atalhos de observação das copas com a câmera parada. Nos outros pontos, o visitante corre em frente. A coluna ciclo inclui simulação, envio dos comandos e espera pela GPU. O tempo na tela varia com a resolução e a carga do Mac.
 
 | Ponto | GPU em ms | Ciclo em ms |
 | --- | ---: | ---: |
-| Tunnel View | 15,45 | 17,01 |
-| Valley View | 25,63 | 27,83 |
-| El Capitan | 17,19 | 21,90 |
-| Mirror Lake | 22,90 | 24,54 |
-| Glacier Point | 7,71 | 8,51 |
-| Mist Trail | 26,95 | 28,86 |
-| Carvalho (⌥ + 4) | 12,18 | 13,34 |
-| Pinheiral (⌥ + 0) | 19,07 | 21,21 |
+| Tunnel View | 11,19 | 12,73 |
+| Valley View | 22,02 | 24,42 |
+| El Capitan | 16,23 | 20,78 |
+| Mirror Lake | 19,84 | 21,39 |
+| Glacier Point | 7,43 | 8,24 |
+| Mist Trail | 28,32 | 30,38 |
+| Carvalho (⌥ + 4) | 9,27 | 10,29 |
+| Pinheiral (⌥ + 0) | 15,82 | 17,64 |
 
-**Observação de animais.** Em testes separados de 20 quadros por ponto com **O** ativo e saída de 1.920 × 1.080, as médias do ciclo foram 22,78 ms em Yosemite Falls, 22,77 ms em Valley View, 20,30 ms no Pinheiral, 16,94 ms em Vernal Fall e 20,07 ms em El Capitan. No último quadro de cada tomada, o número de tufos visíveis enviados para desenho variou de 85.484 a 129.195.
+**Observação de animais.** Em testes separados de 20 quadros por ponto com **O** ativo e saída de 1.920 × 1.080, as médias do ciclo foram 15,00 ms em Yosemite Falls, 15,70 ms em Valley View, 15,47 ms no Pinheiral, 11,31 ms em Vernal Fall e 15,91 ms em El Capitan. No último quadro de cada tomada, o número de tufos visíveis enviados para desenho variou de 85.484 a 129.195.
 
 **Movimento.** O [teste de animação](native/Motion.hpp) renderiza 180 quadros por cena a intervalos de 1/60 s em 960 × 540. Em cada uma das duas cenas de vento, com a câmera parada, houve 180 atualizações de sombras. Para detectar solavancos periódicos, o teste calcula a variação absoluta de luminosidade entre quadros consecutivos e separa as medições em quatro grupos pela posição no ciclo. As médias variaram de 2,703 a 2,717 em 255 no carvalho e de 2,277 a 2,294 no pinheiral.
 
@@ -146,11 +148,13 @@ Nas outras três cenas, o teste verificou as coordenadas da pelagem em todas as 
 
 **Continuidade.** Em 16 fronteiras entre células da paisagem, com vento e animações congelados, o maior percentual de pixels cujo canal verde variou mais de 40 em 255 foi de 1,986% ao deslocar a câmera em dois milímetros e de 0,011% mantendo a câmera fixa.
 
-**Aproximação das copas.** O [teste da floresta](native/ForestWalk.hpp) repete o deslocamento de dois milímetros a nove distâncias de um carvalho e de um pinheiro. O maior percentual nos dois terços superiores da imagem de 1.152 × 648 foi 1,084%. A medição inclui o deslocamento aparente dos galhos e cobre apenas os pontos testados. Com vento e colisões ativos, o visitante percorreu 64,1 m a pé e 98,8 m de bicicleta. A GPU levou em média 27,13 ms e 26,31 ms, respectivamente, numa amostra a cada 0,2 s.
+**Geometria do chão.** O teste reconstrói os triângulos das pedras, samambaias, touceiras e mudas a partir dos índices usados pelo Metal. Os 28.605 vértices na sequência de desenho usam 13.706 registros distintos, com os mesmos atributos em cada posição. O teste também verifica uma pedra no limite do enquadramento, outra que aparece no reflexo e uma terceira que está atrás da câmera e ainda pode projetar sombra.
+
+**Aproximação das copas.** O [teste da floresta](native/ForestWalk.hpp) repete o deslocamento de dois milímetros a nove distâncias de um carvalho e de um pinheiro. O maior percentual nos dois terços superiores da imagem de 1.152 × 648 foi 1,084%. A medição inclui o deslocamento aparente dos galhos e cobre apenas os pontos testados. Com vento e colisões ativos, o visitante percorreu 64,1 m a pé e 98,8 m de bicicleta. A GPU levou em média 23,63 ms e 21,93 ms, respectivamente, com a escala de 124% e uma amostra a cada 0,2 s.
 
 **Contato com as mudas.** Em uma passagem simulada a 9 m/s, o teste inverteu a ordem das plantas na memória ao cruzar a muda. A haste manteve o lado da inclinação, com pico de 0,476 rad a 24 Hz e 0,477 rad a 60 Hz. Nos dois casos a inclinação causada pelo contato voltou ao repouso.
 
-**Luz distante.** Em Glacier Point, o sol avançou por 120 intervalos de 1/30 s. O teste em 1.280 × 720 mediu as linhas 190 a 569 da imagem. O pico de pixels com variação superior a 40 em 255 no canal vermelho foi de 0,0049%. A GPU levou em média 9,86 ms por quadro nessa cena.
+**Luz distante.** Em Glacier Point, o sol avançou por 120 intervalos de 1/30 s. O teste em 1.280 × 720 mediu as linhas 190 a 569 da imagem. O pico de pixels com variação superior a 40 em 255 no canal vermelho foi de 0,0049%. A GPU levou em média 8,94 ms por quadro nessa cena.
 
 **Interação.** Os testes verificam cinco enquadramentos sem deslocar o visitante, a reação dos dois ursos, a fuga e o retorno dos dois esquilos e a subida no pinheiro. Também exercitam os dois atalhos para observar as copas, a bicicleta, o mapa, o áudio, os passos na água e uma caminhada de 66,5 m até a base de Vernal Fall.
 
@@ -167,9 +171,11 @@ do
 done
 "$game" --motion
 "$game" --continuity
-"$game" --benchmark
+"$game" --benchmark-ultra
 open "$out"
 ```
+
+O comando `--benchmark-ultra` mede o desempenho a 150% sem alterar as preferências do aplicativo. Use `--benchmark` para medir com a escala padrão de 124%.
 
 Para gravar o vídeo, execute `./scripts/weather-reel.sh --motion` com Node.js e FFmpeg com drawtext e libx264 instalados. O aplicativo renderiza nove cenas a 60 quadros por segundo em 1.920 × 1.080. A mixagem estéreo usa o vento, a orientação, a proximidade da água, os passos e a velocidade da bicicleta registrados em cada quadro.
 

@@ -1,12 +1,12 @@
 # Yosemite Simulator
 
-[English](README.md) · [Baixar para Mac](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.0/Yosemite-2.9-macOS-arm64.zip) · [Assistir a At Forest Pace · 54 s · 60 fps](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.0/Yosemite-2.9.mp4)
+[English](README.md) · [Baixar para Mac](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.1/Yosemite-2.9.1-macOS-arm64.zip) · [Assistir a At Forest Pace · 54 s · 60 fps](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.0/Yosemite-2.9.mp4)
 
 [![Última luz do dia sobre o Merced, em Valley View](capturas/v2.9/merced.jpg)](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.0/Yosemite-2.9.mp4)
 
 Quando fui à Califórnia, nevou tanto que não consegui visitar Yosemite. Fiz este simulador para poder explorar o vale no meu ritmo.
 
-**Yosemite Simulator 2.9** é um jogo em primeira pessoa para Mac. Você escolhe o caminho, pode sair da trilha, pedalar pelo vale e parar para fotografar. O aplicativo funciona offline e tem interface em português.
+**Yosemite Simulator 2.9.1** é um jogo em primeira pessoa para Mac. Você escolhe o caminho, pode sair da trilha, pedalar pelo vale e parar para fotografar. O aplicativo funciona offline e tem interface em português.
 
 ## Onde encontrar os animais
 
@@ -28,7 +28,7 @@ Comece em **6** e siga a margem do rio até Vernal Fall. O atalho **9** leva dir
 
 ## Como jogar
 
-Descompacte o [arquivo para Mac](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.0/Yosemite-2.9-macOS-arm64.zip), mova `Yosemite.app` para Aplicativos e abra o jogo. Requer **macOS 14 ou posterior em um Mac com Apple Silicon**. A assinatura é local, sem notarização pela Apple. O macOS pode bloquear uma cópia baixada da internet. Também é possível [compilar o aplicativo localmente](README.md#build-from-source).
+Descompacte o [arquivo para Mac](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.1/Yosemite-2.9.1-macOS-arm64.zip), mova `Yosemite.app` para Aplicativos e abra o jogo. Requer **macOS 14 ou posterior em um Mac com Apple Silicon**. A assinatura é local, sem notarização pela Apple. O macOS pode bloquear uma cópia baixada da internet. Também é possível [compilar o aplicativo localmente](README.md#build-from-source).
 
 | Controle | Ação |
 | --- | --- |

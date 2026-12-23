@@ -6,6 +6,41 @@
 // parallax in the grass at the visitor's feet cannot hide a crown swap.
 inline int checkForest(const std::string &dir) {
   Engine e(MTLCreateSystemDefaultDevice(), NSBundle.mainBundle.resourcePath.UTF8String);
+  // Expand each indexed draw and check all attributes, including UV
+  // seams, against the exact triangle stream shipped with the game.
+  const char *meshes[] = {"graniteRock", "fern", "grass", "sapling"};
+  for (int i = 0; i < 4; i++) {
+    auto original = loadData<Instance>(e.dir + "/Land/" + meshes[i] + ".mesh");
+    auto &m = e.model[i];
+    auto indices = (const uint16_t *)e.modelIndices[i].contents;
+    auto vertices = (const Instance *)m.buf.contents;
+    size_t unique = m.buf.length / sizeof(Instance);
+    if (!indices || !vertices || m.count != original.size() ||
+        e.modelIndices[i].length != original.size() * sizeof(uint16_t))
+      return 105;
+    for (size_t j = 0; j < original.size(); j++)
+      if (indices[j] >= unique || memcmp(&original[j], &vertices[indices[j]], sizeof(Instance)))
+        return 106;
+    printf("%s: %zu shared vertices, %d triangle corners verified\n", meshes[i], unique, m.count);
+  }
+  // A stone beyond the right edge can still cast a shadow. Keep the
+  // stone intersecting the edge and the one inside the wider mirror view.
+  Frame view{};
+  view.forward.z = -1;
+  view.right = {1, 0, 0, 1};
+  view.up = {0, 1, 0, 1};
+  vector<Instance> rocks = {{{10.1f, 0, -10, .3f}, {}}, {{12.f, 0, -10, .3f}, {}},
+                            {{0, 0, 4, .3f}, {}}, {{0, 0, -90, .3f}, {}}};
+  Batch test = {e.buffer(rocks), int(rocks.size())};
+  if (e.groundDraw(test, 2, view).count != 1)
+    return 107;
+  view.params.x = 1;
+  view.right.w = .8f;
+  if (e.groundDraw(test, 2, view).count != 2)
+    return 108;
+  view.params.x = 2;
+  if (e.groundDraw(test, 2, view).count != 3)
+    return 109;
   auto &p = e.player;
   constexpr int w = 1152, h = 648;
   auto desc =

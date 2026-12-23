@@ -162,6 +162,7 @@ struct Engine {
   std::array<Crown, PineMesh::variants> pines;
   Texture leafAtlas = nil;
   Batch local[12], model[4];
+  Buffer modelIndices[4]{};
   int lastX = -999, lastZ = -999, weather = 0;
   bool lastSnow = false;
   double time = 0;
@@ -228,7 +229,27 @@ struct Engine {
       auto name = std::string("Land/") + meshes[i];
       tex[i == 3 ? 30 : 21 + i] = load(name);
       auto v = loadData<V4>(dir + "/" + name + ".mesh");
-      model[i] = {buffer(v), int(v.size() / 2)};
+      if (v.size() % 6 != 0)
+        throw std::runtime_error("Incomplete ground mesh");
+      // Share only bit-identical position, normal and UV records. Original
+      // winding, triangle order, material seams and normals stay intact.
+      std::map<std::array<uint32_t, 8>, uint16_t> keys;
+      vector<V4> packed;
+      vector<uint16_t> order;
+      for (size_t j = 0; j < v.size(); j += 2) {
+        std::array<uint32_t, 8> key;
+        memcpy(key.data(), &v[j], sizeof(key));
+        auto [entry, fresh] = keys.emplace(key, uint16_t(packed.size() / 2));
+        if (fresh) {
+          if (packed.size() / 2 > UINT16_MAX)
+            throw std::runtime_error("Plant mesh index overflow");
+          packed.push_back(v[j]);
+          packed.push_back(v[j + 1]);
+        }
+        order.push_back(entry->second);
+      }
+      model[i] = {buffer(packed), int(order.size())};
+      modelIndices[i] = buffer(order);
     }
     tex[16] = target(3072, 3072, zformat);
     auto names2 =
@@ -835,6 +856,44 @@ struct Engine {
                    indexBuffer:indices
              indexBufferOffset:0];
   }
+  // Reject only fully collapsed or completely off-screen instances.
+  // Reflections have a different eye and a wider lens. Objects behind
+  // the camera can cast visible shadows, so never use camera planes there.
+  Batch groundDraw(const Batch &items, uint32_t kind, const Frame &f) {
+    if (!items.count)
+      return items;
+    vector<Instance> kept;
+    kept.reserve(items.count);
+    auto plants = (const Instance *)items.buf.contents;
+    V3 x = f.right.xyz * f.right.w, y = f.up.xyz * f.up.w;
+    V3 planes[] = {f.forward.xyz + x, f.forward.xyz - x, f.forward.xyz + y, f.forward.xyz - y};
+    for (V3 &axis : planes)
+      axis = simd_normalize(axis);
+    bool shadow = f.params.x == 2, mirror = f.params.x == 1;
+    for (int i = 0; i < items.count; ++i) {
+      auto &ob = plants[i];
+      float h = ob.pos.w;
+      // The same endpoints as foliageVertex, plus a margin for rounding.
+      // The 21 m cutoff only applies to the smaller stones.
+      float limit = kind == 2 ? (ob.info.y < .65f && h < .14f ? 21.f : 80.f)
+                   : kind == 5 ? 80.f : kind == 9 ? 39.f : 38.f;
+      V3 delta = ob.pos.xyz - f.eye.xyz;
+      if (simd_length_squared(delta.xz) > sq(limit + .25f))
+        continue;
+      if (!shadow) {
+        float radius = .2f + h * (kind == 5 ? 2.5f : 2.f);
+        if (mirror && ob.pos.y + radius < f.params.y - .19f)
+          continue;
+        if (simd_dot(planes[0], delta) < -radius || simd_dot(planes[1], delta) < -radius ||
+            simd_dot(planes[2], delta) < -radius || simd_dot(planes[3], delta) < -radius)
+          continue;
+      }
+      kept.push_back(ob);
+    }
+    if (kept.size() == items.count)
+      return items;
+    return {buffer(kept), int(kept.size())};
+  }
   void scene(Command cmd, Frame f, Texture color, Texture depth, int pass) {
     auto enc = begin(cmd, color, depth, pass == 2);
     f.params.x = pass;
@@ -978,19 +1037,28 @@ struct Engine {
         continue;
       if (kind == 3 && pass != 0)
         continue;
-      auto &b = local[kind];
+      bool imported = kind == 9 || (kind >= 5 && kind <= 7);
+      Batch b = (imported || kind == 2) ? groundDraw(local[kind], kind, f) : local[kind];
       if (!b.count)
         continue;
       [enc setVertexBuffer:b.buf offset:0 atIndex:1];
       [enc setVertexBytes:&kind length:4 atIndex:2];
       [enc setFragmentBytes:&kind length:4 atIndex:2];
+      if (imported) {
+        int k = kind == 9 ? 3 : kind - 5;
+        [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+                        indexCount:model[k].count
+                         indexType:MTLIndexTypeUInt16
+                       indexBuffer:modelIndices[k]
+                 indexBufferOffset:0
+                     instanceCount:b.count];
+        continue;
+      }
       [enc drawPrimitives:MTLPrimitiveTypeTriangle
               vertexStart:0
               vertexCount:(kind == 11   ? 72
                            : kind == 10 ? 90
-                           : kind == 9  ? model[3].count
                            : kind == 8  ? 48
-                           : kind >= 5  ? model[kind - 5].count
                                         : lengths[kind])
             instanceCount:b.count];
     }

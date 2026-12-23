@@ -1,12 +1,12 @@
 # Yosemite Simulator
 
-[Português](LEIA-ME.md) · [Download for Mac](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.0/Yosemite-2.9-macOS-arm64.zip) · [Watch At Forest Pace · 54 s · 60 fps](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.0/Yosemite-2.9.mp4)
+[Português](LEIA-ME.md) · [Download for Mac](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.1/Yosemite-2.9.1-macOS-arm64.zip) · [Watch At Forest Pace · 54 s · 60 fps](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.0/Yosemite-2.9.mp4)
 
 [![The last sunlight on El Capitan above the Merced River, rendered in Yosemite Simulator](capturas/v2.9/merced.jpg)](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.0/Yosemite-2.9.mp4)
 
 When I went to California, heavy snow kept me from visiting Yosemite. I kept wondering what it would feel like to stand under those cliffs, hear the falls and walk into the trees. So I built a way in.
 
-**Yosemite Simulator 2.9** is a first-person exploration game for Apple Silicon Macs. Walk off the trail, ride through Curry Village and stop wherever you like. The valley runs offline, with a Brazilian Portuguese interface.
+**Yosemite Simulator 2.9.1** is a first-person exploration game for Apple Silicon Macs. Walk off the trail, ride through Curry Village and stop wherever you like. The valley runs offline, with a Brazilian Portuguese interface.
 
 ## A few places to stop
 
@@ -36,7 +36,7 @@ At **0:12** in [the film](https://github.com/felipelmc/yosemite-simulator/releas
 
 ## Play
 
-Unzip the [Mac download](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.0/Yosemite-2.9-macOS-arm64.zip), move `Yosemite.app` to Applications and open it. Requires **macOS 14 or later on Apple Silicon**. The app has an ad hoc signature and has not been notarized by Apple. macOS may block the downloaded copy. You can also build from source below.
+Unzip the [Mac download](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.9.1/Yosemite-2.9.1-macOS-arm64.zip), move `Yosemite.app` to Applications and open it. Requires **macOS 14 or later on Apple Silicon**. The app has an ad hoc signature and has not been notarized by Apple. macOS may block the downloaded copy. You can also build from source below.
 
 | Controls | In the native game |
 | --- | --- |
