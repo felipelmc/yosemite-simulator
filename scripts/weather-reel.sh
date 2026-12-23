@@ -7,7 +7,19 @@ mode=--weather-reel
 version=2.3
 title='Light in the valley'
 end=35
-if [[ "${1:-}" == "--sierra" ]]; then
+fps=30
+maxrate=10M
+buffer=14M
+if [[ "${1:-}" == "--motion" ]]; then
+  shift
+  mode=--motion-reel
+  version=2.6
+  title='In Motion'
+  end=53
+  fps=60
+  maxrate=18M
+  buffer=28M
+elif [[ "${1:-}" == "--sierra" ]]; then
   shift
   mode=--sierra-reel
   version=2.5
@@ -28,7 +40,14 @@ caption() {
   video+=",drawtext=fontfile='$hero':text='$1':fontsize=$4:x=90:y=913:fontcolor=fff9ed:shadowcolor=black@0.75:shadowx=1:shadowy=2:alpha='clip((t-$2)*2,0,1)*clip(($3-t)*2,0,1)'"
 }
 caption "Yosemite Simulator   ·   $version" 0.65 4.7 70
-if [[ "$mode" == "--sierra-reel" ]]; then
+if [[ "$mode" == "--motion-reel" ]]; then
+  caption 'El Capitan Meadow' 6.4 9.6 46
+  caption 'Yosemite Creek' 18.5 21.6 46
+  caption 'Pinheiral de Tunnel View' 24.4 27.5 46
+  caption 'Yosemite Falls' 30.4 33.5 46
+  caption 'Rio Merced' 36.4 38.4 46
+  caption 'Glacier Point' 49.5 53 46
+elif [[ "$mode" == "--sierra-reel" ]]; then
   caption 'El Capitan Meadow' 6.4 9.6 46
   caption 'Yosemite Creek' 18.5 21.6 46
   caption 'Pinheiral de Tunnel View' 24.4 27.5 46
@@ -43,14 +62,14 @@ else
   caption 'Mirror Lake' 12.4 15.8 46
   caption 'Mist Trail' 18.4 21.8 46
 fi
-if [[ "$mode" != "--sierra-reel" ]]; then
+if [[ "$mode" != "--sierra-reel" && "$mode" != "--motion-reel" ]]; then
   caption 'Vernal Fall' 24.4 27.8 46
   caption 'Curry Village' 31.6 35 46
 fi
 video+=",fade=t=in:d=0.65,fade=t=out:st=$end:d=1"
 Yosemite.app/Contents/MacOS/Yosemite "$mode" "$tmp/levels.txt" | "$encoder" -y -loglevel error \
-  -f rawvideo -pixel_format bgra -video_size 1920x1080 -framerate 30 -i pipe:0 -vf "$video" \
-  -c:v libx264 -preset fast -crf 16 -maxrate 10M -bufsize 14M -pix_fmt yuv420p \
+  -f rawvideo -pixel_format bgra -video_size 1920x1080 -framerate "$fps" -i pipe:0 -vf "$video" \
+  -c:v libx264 -preset fast -crf 16 -maxrate "$maxrate" -bufsize "$buffer" -pix_fmt yuv420p \
   -colorspace bt709 -color_trc bt709 -color_primaries bt709 -an "$tmp/video.mp4"
 FFMPEG="$encoder" node scripts/mix-weather.mjs "$tmp/levels.txt" "$tmp/mix.f32" "$mode"
 "$encoder" -y -loglevel error -i "$tmp/video.mp4" -f f32le -ar 48000 -ac 2 -i "$tmp/mix.f32" \

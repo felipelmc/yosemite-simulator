@@ -4,8 +4,10 @@
 // Deterministic in-engine capture. No display or third-party runtime required.
 // The frame stream on stdout is raw BGRA. See scripts/demo.sh for encoding.
 inline int film(bool contact, NSString *path, const char *logPath = nullptr, bool living = false,
-                bool sierra = false) {
-  constexpr int width = 1920, height = 1080, fps = 30, frames = 6 * fps;
+                bool sierra = false, bool motion = false) {
+  constexpr int width = 1920, height = 1080;
+  const int fps = motion ? 60 : 30, frames = 6 * fps;
+  sierra |= motion;
   Engine e(MTLCreateSystemDefaultDevice(), NSBundle.mainBundle.resourcePath.UTF8String);
   auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:finalFormat
                                                                  width:width
@@ -43,6 +45,10 @@ inline int film(bool contact, NSString *path, const char *logPath = nullptr, boo
     places[6] = 1;
     places[7] = 6;
     places[8] = 1;
+  }
+  if (motion) {
+    places[7] = forestStop;
+    places[8] = 6;
   }
   int total = weather && !sierra ? 6 : 9;
   for (int shot = 0; shot < total; shot++) {
@@ -88,6 +94,26 @@ inline int film(bool contact, NSString *path, const char *logPath = nullptr, boo
       p.warp(e.land, 15689, 9473, 90, -5);
       p.mount();
     }
+    // Let the normal simulation settle before a take, without posing animals.
+    if (motion) {
+      if (shot == 2) {
+        p.warp(e.land, 10551, 10948, 0, 0);
+        for (int i = 0; i < 329; i++)
+          e.advance(1. / fps);
+        p.warp(e.land, 10540, 10942, 0, 0);
+      }
+      if (shot == 3) {
+        p.warp(e.land, 13946.3f, 8876.1f, 215, 34);
+        e.time = 12.95;
+      }
+      if (shot == 4)
+        p.warp(e.land, 6631, 11898, 205, 58);
+      if (shot == 6) {
+        p.warp(e.land, 7888.8f, 11762.9f, 90, 0);
+        for (int i = 0; i < 332; i++)
+          e.advance(1. / fps);
+      }
+    }
     if (!sierra && shot == 7)
       p.warp(e.land, 15721, 9474, 47, 3);
     fprintf(stderr, "[%d/%d] %s\n", shot + 1, total, spots[places[shot]].label);
@@ -95,7 +121,36 @@ inline int film(bool contact, NSString *path, const char *logPath = nullptr, boo
       @autoreleasepool {
         float u = j / float(frames - 1), t = smooth(0, 1, u);
         float forward = 0;
-        if (sierra) {
+        auto pointAt = [&](V3 point, float magnification, float pan) {
+          V3 v = point - p.eye();
+          float da = remainderf(atan2f(v.x, -v.z) - p.yaw, 2.f * float(M_PI));
+          float blend = j == 0 ? 1.f : 1.f - expf(-pan / fps);
+          p.yaw += da * blend;
+          p.pitch = lerp(p.pitch, atan2f(v.y, hypotf(v.x, v.z)), blend);
+          p.zoom = magnification;
+          p.focusAt(simd_length(v));
+        };
+        if (motion && shot == 2) {
+          auto &buck = e.fauna.herd[0];
+          V2 q = buck.pos + Wildlife::direction(buck.heading) * .13f;
+          pointAt(V3{q.x, e.land.y(q.x, q.y) + .92f, q.y}, 9.f, 6.f);
+        } else if (motion && shot == 3) {
+          // Keep the camera still as the gust crosses the canopy.
+          p.zoom = 1.12f;
+        } else if (motion && shot == 4) {
+          p.yaw = rad * (205 + 4 * t);
+          p.pitch = rad * (58 + 3 * t);
+          p.zoom = 1.03f;
+        } else if (motion && shot == 6) {
+          pointAt(e.cinnamon.focus(e.land), 11.6f, 4.f);
+        } else if (motion && shot == 7) {
+          pointAt(e.squirrels.focus(e.land, p), 8.5f + 1.8f * t, 8.f);
+        } else if (motion && shot == 8) {
+          p.zoom = 1.1f + .28f * t;
+          p.yaw = rad * (52 + 6 * t);
+          e.daylight = .76f + .46f * t;
+          e.refresh = true;
+        } else if (sierra) {
           switch (shot) {
           case 0:
             p.yaw = rad * (333 + 10 * t);
@@ -135,7 +190,7 @@ inline int film(bool contact, NSString *path, const char *logPath = nullptr, boo
             auto v = aim - p.eye();
             p.focusAt(simd_length(v));
             float yaw = atan2f(v.x, -v.z), pitch = atan2f(v.y, hypotf(v.x, v.z));
-            float following = j == 0 ? 1.f : shot == 4 ? .21f : .32f;
+            float following = j == 0 ? 1.f : motion ? .14f : shot == 4 ? .21f : .32f;
             p.yaw += remainderf(yaw - p.yaw, 2 * float(M_PI)) * following;
             p.pitch = lerp(p.pitch, pitch, following);
             if (shot == 4) {
@@ -279,7 +334,9 @@ inline int film(bool contact, NSString *path, const char *logPath = nullptr, boo
                  << " " << pan << " " << p.contactIndex << " " << p.immersed << "\n";
         }
         if (contact) {
-          if (j == 0 || j == frames / 2 || j == frames - 1 || (sierra && shot == 4 && j % 12 == 0))
+          if (j == 0 || j == frames / 2 || j == frames - 1 ||
+              (!motion && sierra && shot == 4 && j % 12 == 0) ||
+              (motion && (shot == 2 || shot == 6 || shot == 5) && j % 60 == 0))
             e.capture(
                 [path stringByAppendingPathComponent:[NSString stringWithFormat:@"shot%d-%d.jpg", shot, j]],
                 960, 540);

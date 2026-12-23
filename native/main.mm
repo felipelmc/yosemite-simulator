@@ -1,6 +1,7 @@
 #include "Interface.hpp"
 #include "Film.hpp"
 #include "Observation.hpp"
+#include "Motion.hpp"
 
 static bool testing = false;
 static NSString *testDir = nil;
@@ -620,6 +621,12 @@ static NSString *testDir = nil;
 
 int main(int argc, char **argv) {
   @autoreleasepool {
+    if (argc == 2 && strcmp(argv[1], "--motion") == 0)
+      return checkMotion();
+    if (argc == 3 && strcmp(argv[1], "--motion-reel") == 0 && !isatty(fileno(stdout)))
+      return film(false, nil, argv[2], false, false, true);
+    if (argc == 3 && strcmp(argv[1], "--motion-board") == 0)
+      return film(true, ns(argv[2]), nullptr, false, false, true);
     if (argc == 3 && strcmp(argv[1], "--sierra-reel") == 0 && !isatty(fileno(stdout)))
       return film(false, nil, argv[2], false, true);
     if (argc == 3 && strcmp(argv[1], "--sierra-board") == 0)

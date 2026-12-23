@@ -1,11 +1,12 @@
-// Offline stereo mix for --weather-reel. Each frame spans 1,600 samples at 48 kHz.
+// Offline stereo mix. Each frame spans 800 or 1,600 samples at 48 kHz.
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 
-const fps = 30, hz = 48000, span = hz / fps;
+const motion = process.argv[4] === "--motion-reel";
+const fps = motion ? 60 : 30, hz = 48000, span = hz / fps;
 const rows = readFileSync(process.argv[2], "utf8").trim().split("\n")
   .map(line => line.split(" ").map(Number));
-const sierra = process.argv[4] === "--sierra-reel";
+const sierra = motion || process.argv[4] === "--sierra-reel";
 if (rows.length !== (sierra ? 54 : 36) * fps || rows.some(row => row.length !== 8 || !row.every(Number.isFinite)))
   throw Error("Incomplete weather capture");
 function decode(file) {
@@ -20,7 +21,7 @@ const hiss = decode("native/Land/spray.mp3");
 const clamp = x => Math.max(0, Math.min(1, x));
 const smooth = x => clamp(x) ** 2 * (3 - 2 * clamp(x));
 const n = rows.length * span, output = new Float32Array(n * 2);
-const streamLevel = sierra ? [0, 0, 0, .23, 0, .37, .43, 0, .39] : process.argv[4] === "--living-reel" ? [0, 0, 0, 0, .23, 0] : [0, 0, .56, .42, .23, 0];
+const streamLevel = motion ? [0, 0, 0, .23, 0, .37, .40, 0, 0] : sierra ? [0, 0, 0, .23, 0, .37, .43, 0, .39] : process.argv[4] === "--living-reel" ? [0, 0, 0, 0, .23, 0] : [0, 0, .56, .42, .23, 0];
 const offsets = [.88, 2.2, 2.92, 3.53, 4.21, 4.91];
 let breeze = 0, falls = 0, mist = 0, river = 0, balance = 0, foot = -hz;
 for (const [i, row] of rows.entries()) {

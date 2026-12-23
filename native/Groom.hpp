@@ -9,9 +9,40 @@ struct Groom {
   Pipeline fibers;
   Batch hair;
   vector<uint32_t> roots;
+  // Damped offsets live on skin triangles. Only the guide moves. Roots
+  // always stay in barycentric coordinates on their parent surface.
+  struct Guide {
+    V3 center{}, lag{}, velocity{};
+    uint32_t generation = 0;
+  };
+  vector<Guide> guides;
+  vector<V4> field;
+  Buffer guideBuffer = nil;
+  V3 previousEye{}, eyeStep{};
+  double lastTime = -1;
+  uint32_t generation = 0;
+  float dt = 0;
+  V3 flex(size_t patch, V3 center, float omega) {
+    auto &g = guides[patch];
+    V3 move = g.center - center - eyeStep;
+    if (g.generation + 1 != generation || dt < 0 || dt > .125f || simd_length_squared(move) > .18f) {
+      g.lag = g.velocity = V3{};
+    } else if (dt > 0) {
+      // Exact solution for a critically damped spring. Velocity and
+      // direction are in world space, invariant under a camera pan.
+      float decay = expf(-omega * dt);
+      V3 x = g.lag + move;
+      V3 momentum = g.velocity + omega * x;
+      g.lag = (x + momentum * dt) * decay;
+      g.velocity = (g.velocity - omega * momentum * dt) * decay;
+    }
+    g.generation = generation;
+    g.center = center;
+    return g.lag / sqrtf(.00064f + simd_length_squared(g.lag));
+  }
   template <class Renderer> void load(Renderer &e) {
     sunDepth = e.target(1024, 1024, zformat);
-    fibers = e.pipeline(@"strandVertex", @"strandFragment");
+    fibers = e.pipeline(@"strandVertex", @"strandFragment", hdr, true);
   }
   void scatter(const vector<DetailVertex> &v, size_t start, size_t end, Species species, const Frame &f,
                float zoom) {
@@ -21,7 +52,8 @@ struct Groom {
       const auto &a = v[i], &b = v[i + 1], &c = v[i + 2];
       if (a.material.w != 12.f || (a.normal.w >= 4 && a.normal.w < 6))
         continue;
-      V3 toEye = f.eye.xyz - a.pos.xyz;
+      V3 center = (a.pos.xyz + b.pos.xyz + c.pos.xyz) / 3.f;
+      V3 toEye = -center;
       float d2 = simd_length_squared(toEye);
       float z = -simd_dot(toEye, f.forward.xyz);
       if (d2 > sq(zoom * far) || z < -.19f)
@@ -37,13 +69,23 @@ struct Groom {
       float t = b.normal.w - a.normal.w, s = c.normal.w - a.normal.w;
       if (fabsf(u * s - w * t) < 1.e-8f || fabsf(s) > 1 || fabsf(t) > 1)
         continue;
-      float area = .5f * simd_length(simd_cross(b.pos.xyz - a.pos.xyz, c.pos.xyz - a.pos.xyz));
-      if (area < (species == Squirrel ? 1.e-6f : 4.e-6f))
-        continue;
-      float lod = smooth(far, far * .19f, d / zoom);
-      int n = std::min(1023, int(area * density * lod + hash(i / 3, 49)));
+      // Use rest-space patch area. Foreshortening or a flexing shoulder
+      // must not reseed the coat. Thin out by optical distance only.
+      float area = .5f * fabsf(u * s - w * t);
       if (i / 3 > 0xfffff)
         break;
+      float lod = smooth(far, far * .19f, d / zoom);
+      float hairs = std::min(1023.f, area * density);
+      if (hairs < .13f)
+        continue;
+      float quota = hairs * lod;
+      // Fade the fractional strand too, including tiny patches at the far limit.
+      float phase = .5f + (hash(i / 3, 49) - .5f) * smooth(0.f, 1.f, quota);
+      int n = std::min(1023, int(ceilf(quota + phase - .5f)));
+      if (n <= 0)
+        continue;
+      V3 bend = flex(i / 3, center, species == BearCoat ? 31.f : species == Deer ? 42.f : 52.f);
+      field[i / 3] = vec(bend, quota + phase - .5f);
       // The high two bits select the groom, followed by the triangle index.
       uint32_t key = (unsigned(species) << 30) | (uint32_t(i / 3) << 10);
       for (int k = 0; k < n; ++k)
@@ -53,8 +95,17 @@ struct Groom {
   template <class Renderer> void prepare(Renderer &e, Frame &f, Command cmd, size_t deerEnd, size_t bearEnd) {
     roots.clear();
     hair = {};
+    dt = float(e.time - lastTime);
+    eyeStep = f.eye.xyz - previousEye;
+    previousEye = f.eye.xyz;
+    lastTime = e.time;
+    generation++;
+    guideBuffer = nil;
     if (!e.animals.count)
       return;
+    auto n = e.animals.count / 3;
+    guides.resize(n);
+    field.resize(n);
     V3 center = {};
     float radius = 0, best = 0;
     auto consider = [&](V3 point, float extent) {
@@ -98,7 +149,7 @@ struct Groom {
     auto enc = e.begin(cmd, nil, sunDepth, true);
     e.constants(enc, close);
     [enc setDepthStencilState:e.less];
-    [enc setRenderPipelineState:e.detailShadow];
+    [enc setRenderPipelineState:e.animalShadow];
     [enc setVertexBuffer:e.animals.buf offset:0 atIndex:1];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:e.animals.count];
     [enc endEncoding];
@@ -109,14 +160,17 @@ struct Groom {
       scatter(mesh, deerEnd, bearEnd, BearCoat, f, zoom);
     if (mesh.size() > bearEnd)
       scatter(mesh, bearEnd, mesh.size(), Squirrel, f, zoom);
-    if (!roots.empty())
+    if (!roots.empty()) {
       hair = {e.buffer(roots), int(roots.size())};
+      guideBuffer = e.buffer(field);
+    }
   }
   void draw(Encoder enc) {
     if (!hair.count)
       return;
     [enc setRenderPipelineState:fibers];
     [enc setVertexBuffer:hair.buf offset:0 atIndex:2];
+    [enc setVertexBuffer:guideBuffer offset:0 atIndex:3];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:hair.count * 3];
   }
 };

@@ -8,7 +8,7 @@ constexpr sampler tex(coord::normalized, address::clamp_to_edge, filter::linear,
 constexpr sampler lin(coord::normalized, address::clamp_to_edge, filter::linear);
 struct Frame {
   float4 eye, forward, right, up, light, haze, sun, photo, exposure, params, shadowX, shadowY, shadowZ,
-      anchor, flow, phase, pool, visitor, field, solar, subject, optics;
+      anchor, flow, phase, pool, visitor, field, solar, subject, optics, coat;
   float4 contacts[12], prints[12];
 };
 struct Instance {
@@ -40,7 +40,9 @@ float4 project(float3 p, constant Frame &f) {
   float z = dot(v, f.forward.xyz);
   return float4(dot(v, f.right.xyz) * f.right.w, dot(v, f.up.xyz) * f.up.w, .14, z);
 }
-float clipPlane(float3 p, constant Frame &f) { return f.params.x == 1. ? p.y - f.params.y + .18 : 1.; }
+float clipPlane(float3 p, constant Frame &f) {
+  return f.params.x == 1. ? p.y - f.params.y + .18 : 1.;
+}
 float visibility(float3 p, float3 n, constant Frame &f, depth2d<float> sm) {
   float3 tc = shadowCoord(p + n * .085, f);
   float edge = smoothstep(.78, .995, max(abs(tc.x), abs(tc.y)));
@@ -107,7 +109,9 @@ float2 partGrass(float2 q, constant Frame &f) {
   }
   return axis * (force / max(.12, length(axis)));
 }
-float luma(float3 c) { return dot(c, float3(.258, .651, .091)); }
+float luma(float3 c) {
+  return dot(c, float3(.258, .651, .091));
+}
 float3 fogged(float3 rgb, float3 p, constant Frame &f, float atten = 1.) {
   float3 v = p - f.eye.xyz;
   float dist = length(v);
@@ -480,9 +484,7 @@ fragment half4 landFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)]]
   return half4(half3(fogged(rgb, p, f)), 1);
 }
 
-struct PineVertex {
-  float4 position, normal, material;
-};
+#include "TreeWind.metal"
 constant float2 corners[6] = {{0, 0}, {0, 1}, {1, 0}, {1, 0}, {0, 1}, {1, 1}};
 vertex Out foliageVertex(uint id [[vertex_id]], uint idx [[instance_id]], constant Frame &f [[buffer(0)]],
                          device const Instance *objects [[buffer(1)]],
@@ -518,7 +520,7 @@ vertex Out foliageVertex(uint id [[vertex_id]], uint idx [[instance_id]], consta
     p.xz += trunkLean(seed, h) * uv.y * (1. - growth);
     float2 wind = 0;
     if (d < 380. && uv.y > 0.)
-      wind = crownLean(base.xz, h, seed.y, f) * (1. - smoothstep(215., 380., d));
+      wind = treeLean(base.xz, h, seed.y, oak, snag, f) * (1. - smoothstep(215., 380., d));
     p.xz += float2(cos(angle), -sin(angle)) * (uv.x - .5) * width + wind;
     p.y += h * (oak ? uv.y * 1.23 : snag ? uv.y * 1.06 : uv.y * 1.062 - .066) - min(17., d * .0027);
     float cut = 1. - smoothstep(5100., 7500., d);
@@ -568,7 +570,7 @@ vertex Out foliageVertex(uint id [[vertex_id]], uint idx [[instance_id]], consta
     n = normalize(float3(cos(theta), flare * .33, sin(theta)));
     p += float3(w * n.x, level, w * n.z);
     p.xz += trunkLean(seed, max(level, 0.)) +
-            crownLean(base.xz, h, seed.y, f) * smoothstep(.065, 1.12, level / h);
+            treeLean(base.xz, h, seed.y, oak, snag, f) * cantilever(saturate(level / h));
     uv = float2(theta / PI, level * .53);
     tint = float4(species + .125, .67 + seed.y * .48, 1., 1.);
   } else if (kind == 2) {
@@ -671,10 +673,8 @@ vertex Out foliageVertex(uint id [[vertex_id]], uint idx [[instance_id]], consta
     tint = float4(seed.z, .21 + uv.y * .96, 1., uv.y);
   } else if (kind == 4) {
     PineVertex branch = pine[id];
-    float3 local = branch.position.xyz;
     float rise = branch.position.w;
-    float flex = branch.normal.w;
-    float4 material = branch.material;
+    float4 material = float4(branch.material);
     // Deciduous crowns shed their leaves in the snow scene.
     if (oak && f.exposure.z > .5 && material.x >= 0.)
       return {float4(-3., -3., 1., 1.), base, float3(0, 1, 0), float4(0), uv, 1};
@@ -682,25 +682,10 @@ vertex Out foliageVertex(uint id [[vertex_id]], uint idx [[instance_id]], consta
                        : material.w > 1.5 ? smoothstep(20., 33., d)
                        : material.w > .5  ? smoothstep(47., 71., d)
                                           : smoothstep(91., 141., d));
-    float2x2 rotation = float2x2(cos(a), sin(a), -sin(a), cos(a));
-    n = branch.normal.xyz;
-    n.xz = rotation * n.xz;
-    local.xz = rotation * local.xz;
-    local.xz *= .79 + .46 * seed.y;
-    p += local * h;
-    p.xz += trunkLean(seed, h * rise) + crownLean(base.xz, h, seed.y, f) * smoothstep(.065, 1.12, rise);
-    float gust = gustAt(base.xz, f, .22);
-    float flutter = .036 * sin(t * 3.6 + (base.x + base.z) * .69 + local.x * 12. + rise * 32.);
-    if (oak) {
-      flex *= .22 + .52 * local.y;
-      flutter += .024 * sin(t * 5.37 + dot(local, float3(53, 37, 41)));
-    }
-    if (snag)
-      flex *= .08;
-    p.xz += h * flex * (flutter + .126 * gust) * f.flow.xy;
-    p.y -= h * flex * (.088 * (gust - .34) + flutter * .6);
+    p += h * windBranch(branch, base.xz, h, seed, oak, snag, d, f, n);
     uv = material.xy;
-    tint = float4(species + seed.z * .99, material.z * (.74 + .51 * seed.y), fade, oak ? local.y : rise);
+    tint = float4(species + seed.z * .99, material.z * (.74 + .51 * seed.y), fade,
+                  oak ? branch.position.y : rise);
   } else if (kind == 8) {
     float3 axis = normalize(seed.xyz - base);
     float3 left = normalize(cross(axis, float3(0, 1, 0))), up = cross(axis, left);
@@ -1304,7 +1289,8 @@ vertex Out detailVertex(uint id [[vertex_id]], constant Frame &f [[buffer(0)]],
   float2 uv = ob.material.w >= 12. && ob.material.w < 15. ? float2(ob.pos.w, ob.normal.w) : ob.pos.xy;
   return {project(p, f), p, n, ob.material, uv, clipPlane(p, f)};
 }
-fragment void detailDepth() {}
+fragment void detailDepth() {
+}
 fragment half4 detailFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)]],
                               depth2d<float> hairShadow [[texture(39)]],
                               texture3d<float> upper [[texture(32)]], texture3d<float> lower [[texture(33)]],

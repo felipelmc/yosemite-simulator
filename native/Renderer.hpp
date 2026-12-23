@@ -19,7 +19,7 @@ constexpr auto finalFormat = MTLPixelFormatBGRA8Unorm_sRGB;
 constexpr auto zformat = MTLPixelFormatDepth32Float;
 struct Frame {
   V4 eye, forward, right, up, light, haze, sun, photo, exposure, params, shadowX, shadowY, shadowZ, anchor,
-      flow, phase, pool, visitor, field, solar, subject, optics;
+      flow, phase, pool, visitor, field, solar, subject, optics, coat;
   std::array<V4, 12> contacts, prints;
 };
 inline NSString *ns(const std::string &s) {
@@ -111,12 +111,13 @@ struct Engine {
   Texture tex[32] = {}, skies[3] = {}, photos[7] = {}, reflectionZ = nil;
   Buffer grid = nil, indices = nil, forest = nil, cascades = nil;
   int ixCount = 0, waterCount = 0, dropCount = 0;
+  Pipeline animalSurface, animalShadow;
   Pipeline detail, detailShadow, mist, spray, lens, shaft, flakes;
   Texture rays = nil, shade = nil;
   Pipeline horizons;
   LensWater drops;
   double shadowTime = -1;
-  V4 cachedX{}, cachedY{}, cachedZ{};
+  double bounceTime = -1;
   Air conditions() const { return Air(land, player, time, weather); }
   void advance(double dt) {
     time += dt;
@@ -217,6 +218,8 @@ struct Engine {
     for (int i = 0; i < 7; i++)
       photos[i] = load(std::string("images/") + names2[i]);
     mist = pipeline(@"mistVertex", @"mistFragment", hdr, true);
+    animalSurface = pipeline(@"animalVertex", @"detailFragment");
+    animalShadow = pipeline(@"animalVertex", @"detailDepth", MTLPixelFormatInvalid);
     detail = pipeline(@"detailVertex", @"detailFragment");
     detailShadow = pipeline(@"detailVertex", @"detailDepth", MTLPixelFormatInvalid);
     Details houses, rider;
@@ -734,6 +737,9 @@ struct Engine {
       f.prints[idx].w *= smooth(0.f, 4.f, float(k + 1) - fraction);
     }
     f.eye = vec(player.eye(), time);
+    // Animal positions are generated relative to the viewer, even for
+    // the mirrored and shadow passes. W converts depth into metres per pixel.
+    f.coat = vec(player.eye(), 2.f / (height * focal));
     f.optics = {player.focus, player.aperture * smooth(1.8f, 3.7f, player.zoom), player.zoom, 0};
     f.field = vec(bounce.origin, bounce.enabled ? 1.f : 0.f);
     float gap = 10000;
@@ -881,6 +887,14 @@ struct Engine {
         float x = ob.pos.x - player.x, z = ob.pos.z - player.z, d2 = x * x + z * z;
         if (d2 > sq(142))
           continue;
+        if (pass == 2) {
+          // Cull using the light frustum, including overhanging crowns.
+          V3 fromCenter = ob.pos.xyz + V3{0, .5f * ob.pos.w, 0} - f.anchor.xyz;
+          float edge = 1.f + (1.f + 1.14f * ob.pos.w) / 84.f;
+          if (fabsf(simd_dot(fromCenter, f.shadowX.xyz)) > edge ||
+              fabsf(simd_dot(fromCenter, f.shadowY.xyz)) > edge)
+            continue;
+        }
         if (pass != 2 && nearAxis > 0 &&
             fabsf(x * sz - z * sx) * nearAxis - (x * sx + z * sz) * lateral >
                 (1.f + (ob.info.y >= 1.f ? .96f : .59f) * ob.pos.w) * hypotf(nearAxis, lateral))
@@ -947,7 +961,7 @@ struct Engine {
     flora.draw(enc, pass, weather);
     scans.draw(enc, pass);
     if (animals.count) {
-      [enc setRenderPipelineState:pass == 2 ? detailShadow : detail];
+      [enc setRenderPipelineState:pass == 2 ? animalShadow : animalSurface];
       [enc setVertexBuffer:animals.buf offset:0 atIndex:1];
       [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:animals.count];
       if (!pass)
@@ -1034,22 +1048,18 @@ struct Engine {
     tex[13] = skies[weather == 2 ? 2 : 0];
     tex[14] = photos[std::min(6, player.photoAnchor())];
     Command cmd = [queue commandBuffer];
-    if (refresh || time - shadowTime >= 1. / (sunsetRun ? 30. : 15.) - 1e-6 || time < shadowTime) {
-      mountains.update(cmd, f, tex[0]);
-      cachedX = f.shadowX;
-      cachedY = f.shadowY;
-      cachedZ = f.shadowZ;
-      shadowTime = time;
+    // Sun and shadow caster transforms must correspond to the very same
+    // pose as the color pass. Only the broad diffuse bounce can lag a frame.
+    mountains.update(cmd, f, tex[0]);
+    if (refresh || time != shadowTime) {
       scene(cmd, f, nil, tex[16], 2);
-      bounce.solve(cmd, f, tex);
-      refresh = false;
-    } else {
-      // Reuse the exact projection which wrote the cached shadow texture.
-      f.solar = mountains.basis;
-      f.shadowX = cachedX;
-      f.shadowY = cachedY;
-      f.shadowZ = cachedZ;
+      shadowTime = time;
     }
+    if (refresh || time < bounceTime || time - bounceTime >= 1. / 30. - 1.e-6) {
+      bounce.solve(cmd, f, tex);
+      bounceTime = time;
+    }
+    refresh = false;
     groom.prepare(*this, f, cmd, deerEnd, bearEnd);
     if (f.anchor.w > .5)
       scene(cmd, f, tex[17], reflectionZ, 1);

@@ -543,6 +543,7 @@ struct Squirrels {
       V3 side = simd_cross(a.forward, a.up);
       float d = simd_length(player.eye() - a.p) / player.zoom;
       Skin skin = {output, a.p, a.forward, a.up, side, 1.07f, d < 12};
+      skin.reference = player.eye();
       skin.detail = .59f * smooth(9, 2, d);
       V3 to = player.eye() - a.p;
       float look = clamp(atan2f(simd_dot(to, side), simd_dot(to, a.forward)), -.79f, .79f);

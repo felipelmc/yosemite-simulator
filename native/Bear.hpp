@@ -120,7 +120,135 @@ struct Bear {
     float walk = lerp(.72f, 1.17f, smooth(.32f, 1.24f, speed));
     return lerp(walk, 2.19f, smooth(1.1f, 4.2f, speed));
   }
+  // Positions in the horizontal plane use the animal's home as a fixed
+  // reference. This preserves sub-millimetre precision in a 20 km valley.
+  // A planted paw is never recomputed relative to the moving shoulders.
+  struct Paw {
+    V2 place{}, from{}, goal{};
+    float angle = 0, startAngle = 0, endAngle = 0;
+    float progress = 1, duration = 0, age = 1, height = 0, roll = 0;
+    bool swinging() const { return progress < 1; }
+  };
+  std::array<Paw, 4> paws{};
+  bool grounded = false, walking = false;
+  float gaitSpeed = 0, sway = 0, support = 0;
+  static bool hind(int i) { return (i & 1) != 0; }
+  static float sideOf(int i) { return i < 2 ? -1.f : 1.f; }
+  static V2 offset(int i, float yaw) {
+    V2 axis = Wildlife::direction(yaw);
+    float s = sideOf(i);
+    return axis * ((hind(i) ? -.393f : .376f) + .032f * s) +
+           V2{-axis.y, axis.x} * (s * (hind(i) ? .153f : .145f));
+  }
+  V2 footprint(int i) const { return pos - home + offset(i, heading) * scale; }
+  void plant() {
+    for (int i = 0; i < 4; i++) {
+      paws[i].place = footprint(i);
+      paws[i].angle = heading;
+    }
+    grounded = true;
+  }
+  void trackPaws(float dt, float omega, float wanted) {
+    const bool moving = speed > .01f || fabsf(omega) > .052f;
+    gaitSpeed = lerp(gaitSpeed, speed, 1.f - expf(-dt * 9.4f));
+    float run = smooth(1.07f, 4.05f, gaitSpeed);
+    float translation = speed / (strideLength() * scale);
+    float cadence = clamp(hypotf(translation, omega * .66f), .66f, 2.47f);
+    float change = moving ? cadence * dt : 0;
+
+    phase = fmodf(phase + change, 1.f);
+    float contacts = 0, lean = 0;
+    int airborne = 0;
+    for (auto &foot : paws)
+      airborne += foot.swinging();
+    for (int i = 0; i < 4; i++) {
+      Paw &foot = paws[i];
+      float s = sideOf(i);
+      V2 neutral = footprint(i);
+      float distance = simd_length(foot.place - neutral) / scale;
+      float angleError = fabsf(Wildlife::turn(heading - foot.angle));
+      // Lateral-sequence walk. As the bear accelerates the hind pair
+      // pushes off just ahead of the fore pair and flight becomes possible.
+      constexpr float walkPhase[] = {0, .746f, .50f, .246f};
+      constexpr float gallopPhase[] = {0, .436f, .118f, .561f};
+      float event = lerp(walkPhase[i], gallopPhase[i], run);
+      float since = phase - event;
+      since -= floorf(since);
+      float strideTime = 1.f / cadence;
+      bool due = moving && ((!walking && i == 0) || since < change + 1.e-6f);
+      V2 limb = offset(i, heading);
+      V2 velocity = Wildlife::direction(heading) * speed + V2{-limb.y, limb.x} * (omega * scale);
+      bool late = simd_dot(foot.place - neutral, velocity) < 0;
+      bool extended = late && (distance > lerp(.253f, .336f, run) || angleError > .765f);
+      bool settle = !moving && airborne == 0 && (distance > .115f || angleError > .35f);
+      float duration = clamp(lerp(.362f, .637f, run) * strideTime, .193f, .41f);
+      bool ready = foot.age > strideTime * lerp(.23f, .149f, run);
+      if (!foot.swinging() && (ready || extended) && (due || extended || settle) &&
+          (airborne < (run > .38f ? 4 : 2) || distance > .349f)) {
+        foot.from = foot.place;
+        foot.startAngle = foot.angle;
+        foot.progress = 0;
+        foot.duration = settle ? .267f : duration;
+        foot.age = 0;
+        ++airborne;
+      }
+      if (foot.swinging()) {
+        float u = foot.progress;
+        // Predict the position of the body halfway through the NEXT
+        // stance. A recovery can be shortened if the bear brakes, but the
+        // landing point freezes before the paw starts to take weight.
+        if (u < .74f) {
+          float remaining = foot.duration * (1 - u);
+          float lead = .5f * std::max(.04f, strideTime - foot.duration);
+          float turn = clamp(Wildlife::turn(course - heading), -fabsf(omega) * (remaining + lead),
+                             fabsf(omega) * (remaining + lead));
+          if (!moving)
+            turn = 0;
+          float yaw = heading + turn;
+          float next =
+              speed + clamp(wanted - speed, -7.5f * remaining, (flee > 0 ? 4.83f : .76f) * remaining);
+          float reach = .5f * (speed + next) * remaining + std::min(.32f * scale, next * lead);
+          V2 aim = pos - home + Wildlife::direction(heading + turn * .44f) * reach + offset(i, yaw) * scale;
+          float blend = u == 0 ? 1.f : (1.f - expf(-dt * 31.f)) * smooth(.74f, .4f, u);
+          foot.goal += (aim - foot.goal) * blend;
+          foot.endAngle += Wildlife::turn(yaw - foot.endAngle) * blend;
+        }
+        foot.progress = std::min(1.f, u + dt / foot.duration);
+        u = foot.progress;
+        // Quintic easing gives zero velocity and acceleration at both
+        // endpoints. Lift and plantar flexion also fade to zero at contact.
+        float blend = u * u * u * (10.f + u * (-15.f + 6.f * u));
+        // At a gallop the foot leaves the ground earlier and travels
+        // further. Flatten the velocity peak without changing contact speed.
+        blend += run * (u - blend) * sq(4.f * u * (1.f - u)) * .75f;
+        float arc = sq(sinf(tau * .5f * u));
+        float size = smooth(.025f, .49f, simd_length(foot.goal - foot.from) / scale);
+        float flex = arc * size;
+        foot.angle = foot.startAngle + Wildlife::turn(foot.endAngle - foot.startAngle) * blend;
+        V2 side = {-sinf(foot.angle), cosf(foot.angle)};
+        foot.place = foot.from + (foot.goal - foot.from) * blend + side * (s * .036f * flex * scale);
+        foot.height = (.042f + size * .061f + run * .081f) * arc;
+        foot.roll = flex * lerp(-.51f, .19f, smooth(.24f, .81f, u));
+        if (!foot.swinging()) {
+          foot.place = foot.goal;
+          foot.angle = foot.endAngle;
+          foot.height = foot.roll = 0;
+          --airborne;
+        }
+      } else
+        foot.age += dt;
+      float loading = foot.swinging() ? 1.f - smooth(0.f, .036f, foot.height) : 1.f;
+      lean += s * loading;
+      contacts += loading;
+    }
+    sway = lerp(sway, lean / std::max(1.f, contacts), 1 - expf(-13.f * dt));
+    support = lerp(support, 1.f - contacts * .25f, 1 - expf(-16.f * dt));
+    walking = moving;
+  }
+
   void step(const Land &land, const Walker &visitor, float dt) {
+    if (!grounded)
+      plant();
     V2 away = pos - V2{visitor.x, visitor.z};
     float distance = simd_length(away);
     away = Wildlife::unit(away);
@@ -138,7 +266,7 @@ struct Bear {
     if (decision <= 0)
       plan(land, away);
     float yaw = Wildlife::turn(course - heading);
-    float rate = flee > 0 ? 3.29f : .75f;
+    float rate = flee > 0 ? lerp(3.1f, 1.62f, smooth(.94, 4.16, speed)) : .75f;
     float hold = flee > 0 ? 1.f : 1.f - smooth(.18f, .55f, alert);
     float rotation = clamp(yaw, -dt * rate, dt * rate) * hold;
     heading += rotation;
@@ -150,8 +278,7 @@ struct Bear {
         smooth(.14f, .7f, fabsf(rotation) / std::max(.0001f, dt)) * (1.f - smooth(.16, .69, speed));
     pivot = lerp(pivot, turning, 1.f - expf(-dt * 9.f));
     float travel = speed * dt;
-    float stride = strideLength();
-    phase = fmodf(phase + fabsf(rotation) * turning * .64f, 1.f);
+
     if (travel > .000001f) {
       V2 delta = Wildlife::direction(heading) * travel + residue;
       V2 next = pos + delta;
@@ -160,12 +287,13 @@ struct Bear {
         // that a slow sniffing shuffle can be below a float ULP per frame.
         residue = delta - (next - pos);
         pos = next;
-        phase = fmodf(phase + travel / (stride * scale), 1.f);
+
       } else {
         speed = decision = 0;
         residue = {};
       }
     }
+    trackPaws(dt, rotation / std::max(dt, .00001f), target);
     float look = clamp(Wildlife::turn(atan2f(-away.y, -away.x) - heading), -.91f, .91f);
     turnHead = lerp(turnHead, flee > 0 ? 0 : look * alert, 1.f - expf(-dt * 3.78f));
   }
@@ -183,163 +311,155 @@ struct Bear {
     V3 coat, under;
     enum Region { Ordinary, Thigh };
     static V3 localPoint(const Skin &frame, V3 p) {
-      V3 v = (p - frame.origin) / frame.scale;
+      V3 v = (p - frame.world(V3{})) / frame.scale;
       return {simd_dot(v, frame.forward), simd_dot(v, frame.up), simd_dot(v, frame.right)};
     }
-    // The texture coordinate runs along each component rather than across
-    // the moving world. Add a second layer of real, tapered guard hairs,
-    // combed tangentially and rooted at persistent points on the surface.
-    void fur(std::initializer_list<Section> rings, int sides, float length, V3 comb, V3 lateral = {0, 0, 1},
-             Region region = Ordinary) {
-      size_t start = output.size();
-      skin(rings, sides, Muzzle, lateral);
-      size_t end = output.size();
-      V3 lay = rotate(comb);
-      for (size_t i = start; i < end; ++i) {
-        auto &v = output[i];
-        if (length > .015f)
-          v.normal.w -= 2.f;
-        V3 pt = localPoint(*this, v.pos.xyz);
-        if (region == Thigh) {
-          V3 center = {clamp(pt.x, -.397f, .333f), .619f, 0};
-          V3 radial = norm((pt - center) * V3{.82f, .67f, 1.07f});
-          float w = smooth(.364f, .647f, pt.y);
-          v.normal.xyz = norm(Wildlife::blend(v.normal.xyz, rotate(radial), w * .84f));
-          v.material.xyz *= lerp(.56f, .96f, smooth(.037f, .44f, pt.y));
+    // Skin::skin supplies the ring surface and its transverse coordinate.
+    // Replace its changing arc length by the longitudinal coordinate of
+    // the rest pose. Preserve its cap / triangle-strip order for the groom.
+    void tube(float rest, std::initializer_list<Section> rings, int sides, Marking style = Plain,
+              V3 lateral = {0, 0, 1}, int mat = 12) {
+      size_t first = output.size();
+      skin(rings, sides, style, lateral, mat);
+      int count = int((output.size() - first) / (6 * sides));
+      if (count < 2)
+        return;
+      float zero = rest < 0 ? -rest : 0;
+      auto *v = output.data() + first;
+      for (int k = 0; k < 3 * sides; k++)
+        (v++)->pos.w = zero;
+      for (int i = 1; i < count; i++) {
+        float a = zero + rest * (i - 1) / (count - 1), b = zero + rest * i / (count - 1);
+        if (i == count - 1)
+          for (int k = 0; k < 3 * sides; k++)
+            (v++)->pos.w = b;
+        for (int j = 0; j < sides; j++, v += 6) {
+          v[0].pos.w = v[1].pos.w = v[4].pos.w = a;
+          v[2].pos.w = v[3].pos.w = v[5].pos.w = b;
         }
-        float light = smooth(-.72f, .94f, v.normal.y);
-        v.material.xyz *= .61f + .57f * light;
-        if (length > .02f) {
-          // Sun-bleached tips and darker undercoat; variation follows
-          // local coordinates so it does not crawl during the stride.
+      }
+    }
+    void fur(std::initializer_list<Section> rings, int sides, V3 lateral, Region region = Ordinary) {
+      size_t start = output.size();
+      bool thigh = region == Thigh;
+      tube(thigh ? -.742f : .308f, rings, sides, Muzzle, lateral);
+      for (size_t i = start; i < output.size(); ++i) {
+        auto &v = output[i];
+        if (thigh) {
+          v.normal.w -= 2.f;
+          V3 pt = localPoint(*this, v.pos.xyz);
+          V3 center = {clamp(pt.x, -.407f, .338f), .611f, 0};
+          V3 radial = norm((pt - center) * V3{.85f, .79f, 1.05f});
+          float w = smooth(.348f, .59f, pt.y);
+          v.normal.xyz = norm(Wildlife::blend(v.normal.xyz, rotate(radial), w * .91f));
+          v.material.xyz *= lerp(.5f, .96f, smooth(.04f, .48f, pt.y));
           float mantle = noise(v.pos.w * 13.f, v.normal.w * 6.9f);
           v.material.xyz *= .79f + .43f * mantle;
         }
-      }
-      guards(start, end, lay, length, false);
-    }
-    void guards(size_t start, size_t end, V3 lay, float length, bool spine) {
-      if (!close || detail <= 0)
-        return;
-      for (size_t i = start; i + 2 < end; i += 3) {
-        auto a = output[i], b = output[i + 1], c = output[i + 2];
-        int index = (i - start) / 3;
-        if (spine)
-          length = lerp(.044f, .006f, smooth(1.2f, 1.65f, a.pos.w));
-        V3 n = norm(a.normal.xyz + b.normal.xyz + c.normal.xyz);
-        V3 tangent = norm(lay - n * simd_dot(n, lay));
-        V3 width = norm(simd_cross(n, tangent));
-        float area = simd_length(simd_cross(b.pos.xyz - a.pos.xyz, c.pos.xyz - a.pos.xyz));
-        int count = std::min(8, int(area * 1010.f + hash(index, 78)));
-        for (int k = 0; k < count; k++) {
-          float u = hash(index, k, 19), v = hash(k, index, 73);
-          if (u + v > 1) {
-            u = 1 - u;
-            v = 1 - v;
-          }
-          DetailVertex root;
-          root.pos = a.pos * (1 - u - v) + b.pos * u + c.pos * v;
-          root.normal = a.normal * (1 - u - v) + b.normal * u + c.normal * v;
-          root.normal.xyz = norm(root.normal.xyz);
-          root.material = a.material * (1 - u - v) + b.material * u + c.material * v;
-          root.material.xyz *= .67f + .86f * hash(index, k, 42);
-          V3 dir = norm(tangent + n * (.32f + .46f * u) + width * (v - .5f) * .47f);
-          V3 half = width * detail * (.00078f + .00143f * v);
-          auto left = root, right = root, tip = root;
-          left.pos.xyz -= half + n * .00046f;
-          right.pos.xyz += half - n * .00046f;
-          tip.pos.xyz += dir * length * detail * (.54f + .63f * hash(index, k, 104));
-          tip.material.xyz *= 1.49f;
-          triangle(left, right, tip);
-        }
+        v.material.xyz *= .61f + .57f * smooth(-.72f, .94f, v.normal.y);
       }
     }
-    // A bear supports the whole hind sole. Heel, pad and five toes roll
-    // off the ground in sequence, with the feet tucked on recovery.
-    void leg(const Land &land, const Bear &bear, float side, bool rear, float stride, float run, float body,
-             float rock) {
-      float timing = (side < 0 ? .5f : 0.f) + (rear ? .18f : 0.f);
-      float gallop = (side < 0 ? .104f : 0.f) + (rear ? 0.f : .357f);
-      float cycle = bear.phase + lerp(timing, gallop, run);
-      cycle -= floorf(cycle);
-      float stance = lerp(.642f, .346f, run);
-      float flight = clamp((cycle - stance) / (1.f - stance), 0.f, 1.f);
-      float swing = std::max(0.f, sinf(flight * tau * .5f));
-      float progress = cycle < stance ? cycle / stance : 1.f - smooth(0, 1, flight);
-      float swingStrength = std::max(stride, bear.pivot);
-      float lift = lerp(.071f, .212f, run) * swingStrength * swing;
-      // Raise the ball of the foot late in recovery, before setting the
-      // heel down. During stance the toes remain level with the local slope.
-      float reach = swingStrength * smooth(.43f, .87f, flight) * smooth(1.f, .81f, flight);
-      float toeOff = (1.f - smooth(.05f, .53f, flight)) * smooth(.68f * stance, stance, cycle);
-      float toeAngle = toeOff * (.44f + .34f * run) * swingStrength - .148f * reach;
-      float offset = (.5f - progress) * stance * bear.strideLength() * stride;
-      float footX = (rear ? -.385f : .386f) + offset + .034f * side;
-      float footZ = side * ((rear ? .156f : .14f) + .033f * swing);
-      float length = rear ? .193f : .148f;
-      float height = ground(land, footX, footZ) + lift + .043f;
-      float slope = ground(land, footX + .072f, footZ) - ground(land, footX - .072f, footZ);
-      float angle = clamp(atan2f(slope, .144f), -.31f, .31f) - toeAngle;
-      V3 forward = {cosf(angle), sinf(angle), 0};
-      V3 toe = {footX + .069f, height, footZ};
-      V3 heel = toe - forward * length;
-      V3 wrist = heel + V3{.034f, .092f, 0};
+    V3 inverse(V3 v) const { return {simd_dot(v, forward), simd_dot(v, up), simd_dot(v, right)}; }
+    // Tilt the rigid sole into the sampled ground plane, then articulate
+    // the elbow / stifle and hock back from the planted ankle. Do this
+    // before the local-to-render transform, independently of the camera.
+    void leg(const Land &land, const Bear &bear, int i, float body, float rock) {
+      bool rear = hind(i);
+      float side = sideOf(i);
+      auto &paw = bear.paws[i];
+      V2 p = bear.grounded ? paw.place : bear.footprint(i);
+      float heading = bear.grounded ? paw.angle : bear.heading;
+      V2 f = Wildlife::direction(heading), r = {-f.y, f.x};
+      auto floor = [&](float x, float z) {
+        V2 at = bear.home + (p + (x * f + z * r) * scale);
+        return land.y(at.x, at.y);
+      };
+      float slope = (floor(.108f, 0) - floor(-.108f, 0)) / (.216f * scale);
+      float camber = (floor(0, .069f) - floor(0, -.069f)) / (.138f * scale);
+      V3 along = norm({f.x, clamp(slope, -.47f, .47f), f.y});
+      V3 across = norm({r.x, clamp(camber, -.47f, .47f), r.y});
+      V3 vertical = norm(simd_cross(across, along));
+      V3 lateral = inverse(simd_cross(along, vertical));
+      V3 forward = inverse(along * cosf(paw.roll) + vertical * sinf(paw.roll));
+      V3 soleUp = norm(simd_cross(lateral, forward));
+      V2 delta = p - (bear.pos - bear.home);
+      float lift = paw.height;
+      float dy = floor(0, 0) - land.y(bear.pos.x, bear.pos.y);
+      V3 center = inverse({delta.x, dy, delta.y}) / scale;
+      center += inverse(vertical) * .045f + inverse({0, lift, 0});
+      float length = rear ? .185f : .153f;
+      V3 toe = center + forward * (length * .5f), heel = center - forward * (length * .5f);
+      V3 wrist = heel + forward * .041f + soleUp * .096f;
       float sway = (rear ? -1.f : 1.f) * rock;
-      V3 hip = {(rear ? -.403f : .349f) + offset * .123f, body + .692f + side * sway,
-                .142f * side + sway * .76f};
-      V3 joint = between(hip, wrist, rear ? .361f : .47f);
-      float stretch = smooth(0, .49, fabsf(offset));
-      joint.x += (rear ? .118f : -.079f) * (1.f - .61f * stretch) + lift * .31f;
-      V3 hock = between(joint, wrist, .56f) + V3{rear ? -.067f : .012f, -.007f, 0};
-      V3 shade = coat * .78f;
-      fur({{hip + V3{0, .157f, -.046f * side}, .062f, .054f, coat * .9f},
-           {hip + V3{0, .092f, -.032f * side}, rear ? .156f : .127f, .103f, coat},
-           {hip, rear ? .192f : .156f, .118f, coat},
-           {between(hip, joint, .54f), rear ? .201f : .138f, .12f, coat},
-           {joint, rear ? .172f : .116f, .096f, shade},
-           {between(joint, hock, .54f), rear ? .14f : .11f, .095f, shade},
-           {hock, rear ? .111f : .095f, .085f, under},
-           {between(hock, wrist, .59f), .079f, .072f, shade},
+      float offset = clamp(center.x - (rear ? -.393f : .376f), -.497f, .497f);
+      V3 hip = {(rear ? -.385f : .318f) + offset * (rear ? .16f : .27f), body + .671f + side * sway,
+                .122f * side + sway * .72f};
+      V3 bone = wrist - hip;
+      float span = std::max(.05f, simd_length(bone));
+      float a = rear ? .261f : .282f, b = rear ? .343f : .305f;
+      float projection = clamp((a * a - b * b + span * span) / (2 * span), span * .33f, span * .55f);
+      float flex = sqrtf(std::max(.001f, a * a - projection * projection));
+      float bend = (rear ? .192f : .139f) * tanhf(flex / (rear ? .194f : .178f));
+      V3 axis = norm(V3{-bone.y, bone.x, 0});
+      V3 joint = hip + bone * (projection / span) + axis * (rear ? bend : -bend);
+      V3 hock = between(joint, wrist, .553f) + axis * (rear ? -.068f - .161f * lift : .026f + .234f * lift);
+      V3 shade = coat * .79f;
+      // Taper the sleeve well inside the body; its shoulder ridge is part
+      // of the continuous torso and follows this paw's actual excursion.
+      fur({{hip + V3{0, .104f, -.075f * side}, .053f, .036f, coat},
+           {hip + V3{0, .058f, -.054f * side}, rear ? .117f : .095f, .063f, coat},
+           {hip, rear ? .151f : .122f, .091f, coat},
+           {between(hip, joint, .50f), rear ? .194f : .149f, .116f, coat},
+           {joint, rear ? .156f : .114f, .103f, shade},
+           {between(joint, hock, .51f), rear ? .132f : .108f, .094f, shade},
+           {hock, rear ? .108f : .089f, .085f, under},
+           {between(hock, wrist, .58f), .078f, .072f, shade},
            {wrist, .078f, .075f, shade},
-           {heel + V3{.043f, .041f, 0}, .082f, .074f, under},
-           {heel + V3{.054f, .009f, 0}, .043f, .063f, under}},
-          18, .033f, {-.154f, -1, 0}, {0, 0, 1}, Thigh);
+           {heel + forward * .044f + soleUp * .039f, .077f, .074f, under},
+           {heel + forward * .056f + soleUp * .009f, .045f, .062f, under}},
+          18, {0, 0, 1}, Thigh);
       V3 sole = {.008, .006, .004};
-      skin({{heel - forward * .034f, .023f, .024f, under},
-            {heel, .046f, .057f, under},
-            {between(heel, toe, .52f) + V3{0, .016f, 0}, .062f, .078f, under},
+      tube(.246f,
+           {{heel - forward * .03f, .022f, .027f, under},
+            {heel, .045f, .056f, under},
+            {between(heel, toe, .52f) + soleUp * .016f, .061f, .078f, under},
             {toe, .044f, .079f, under * .8f},
             {toe + forward * .037f, .033f, .061f, under},
             {toe + forward * .052f, .016f, .046f, sole}},
-           14, Muzzle);
-      if (close)
-        for (int i = -2; i <= 2; i++) {
-          float z = i * .032f;
-          V3 base = toe + V3{0, 0, z} + forward * (.018f - i * i * .005f);
-          V3 tip = base + forward * .046f;
-          skin({{base, .025f, .019f, shade},
-                {base + forward * .028f, .029f, .017f, under},
-                {tip, .016f, .014f, under}},
-               7);
-          V3 horn = {.093, .067, .043};
-          skin({{tip - forward * .009f, .009f, .008f, horn},
-                {tip + forward * .012f, .007f, .005f, horn},
-                {tip + forward * .028f - V3{0, .013f, 0}, .001f, .001f, sole}},
-               6, Plain, {0, 0, 1}, 13);
-        }
+           14, Muzzle, lateral);
+      for (int claw = -2; claw <= 2; claw++) {
+        V3 base = toe + lateral * (claw * .032f) + forward * (.018f - claw * claw * .005f);
+        V3 tip = base + forward * .046f;
+        tube(.046f,
+             {{base, .025f, .019f, shade},
+              {base + forward * .028f, .029f, .017f, under},
+              {tip, .016f, .014f, under}},
+             7, Plain, lateral);
+        V3 horn = {.093, .067, .043};
+        tube(.04f,
+             {{tip - forward * .009f, .009f, .008f, horn},
+              {tip + forward * .012f, .007f, .005f, horn},
+              {tip + forward * .028f - soleUp * .013f, .001f, .001f, sole}},
+             6, Plain, lateral, 13);
+      }
     }
     // One skin from the pelvis through the neck to the upper lip. The
     // shoulder girdle and pelvis roll in opposite directions. Carry the
     // skull's axes gradually into the neck instead of rotating a rigid cap.
     void spine(const Bear &bear, V3 skull, V3 front, V3 up, V3 side, V3 muzzle, float body, float rock,
                float effort, float feed, float t) {
-      float stride = smooth(.008f, .31f, bear.speed);
       float breath = .006f * cosf(t * 2.33f);
-      float weight = .021f * cosf(tau * bear.phase) * stride;
+      float scapula[2] = {};
+      for (int i = 0; i < 2; i++) {
+        int paw = i * 2;
+        V2 displacement = bear.paws[paw].place - bear.footprint(paw);
+        float shift = simd_dot(Wildlife::direction(bear.heading), displacement) / bear.scale;
+        scapula[i] = bear.grounded ? .022f * tanhf(-shift * 3.6f) : 0.f;
+      }
       float reach = .026f * sinf(tau * bear.phase + .35f) * effort;
       auto p = [&](float x, float y) { return V3{x, y + body + reach * x, rock * x * 2.06f}; };
       auto h = [&](float x, float y) { return skull + front * x + up * y; };
-      V3 shoulder = p(.33f, .635f);
+      V3 shoulder = p(.33f, .635f - .023f * feed);
       V3 nape = h(-.115f, .003f);
       V3 crest = between(shoulder, nape, .58f) + V3{.009f, .004f + feed * .012f, 0};
       V3 gold = coat * V3{1.37f, 1.28f, 1.16f};
@@ -357,7 +477,7 @@ struct Bear {
                          {p(.102f, .612f), .346f, .304f + breath, gold},
                          {p(.218f, .617f), .347f, .299f, coat},
                          {shoulder, .333f, .285f, coat},
-                         {between(shoulder, crest, .48f), .29f, .256f, gold},
+                         {between(shoulder, crest, .48f), .29f + .021f * feed, .256f, gold},
                          {crest, .236f, .229f, gold},
                          {between(crest, nape, .5f), .204f, .207f, coat},
                          {nape, .186f, .182f, coat * .93f},
@@ -377,11 +497,16 @@ struct Bear {
       constexpr int controls = sizeof(guide) / sizeof(guide[0]);
       int sub = close ? 2 : 1, count = (controls - 1) * sub + 1, sides = close ? 30 : 18;
       V3 points[controls * 2][30], paint[controls * 2][30];
-      float arc[controls * 2] = {};
+      // Rest coordinates keep the same follicle on the same piece of
+      // skin when a shoulder advances or the neck folds toward the ground.
+      constexpr float arc[controls] = {0,      .034f,  .101f,  .185f,  .327f,  .454f,  .575f,
+                                       .719f,  .857f,  .973f,  1.083f, 1.146f, 1.207f, 1.261f,
+                                       1.313f, 1.379f, 1.443f, 1.5f,   1.534f, 1.568f, 1.595f,
+                                       1.628f, 1.668f, 1.704f, 1.741f, 1.77f,  1.788f, 1.795f};
       V2 circle[30];
       for (int j = 0; j < sides; j++)
         circle[j] = Wildlife::direction(j * tau / sides);
-      V3 last = guide[0].p;
+
       for (int i = 0; i < count; i++) {
         int k = i / sub;
         float u = float(i) / sub;
@@ -392,9 +517,7 @@ struct Bear {
           r = {mid(a.p, r.p, c.p, d.p), mid(a.depth, r.depth, c.depth, d.depth),
                mid(a.width, r.width, c.width, d.width), .5f * (r.colour + c.colour)};
         }
-        if (i)
-          arc[i] = arc[i - 1] + simd_length(r.p - last);
-        last = r.p;
+
         float w = smooth(10.f, 15.5f, u);
         V3 vertical = norm(between({0, 1, 0}, up, w));
         V3 across = norm(between({0, 0, 1}, side, w));
@@ -409,7 +532,7 @@ struct Bear {
           if (u < 15) {
             // Mobile scapular blade, lumbar hollow and compact hip. The
             // ridge and the darker fur in the crease move together.
-            float swing = (z < 0 ? -1.f : 1.f) * weight;
+            float swing = scapula[z < 0 ? 0 : 1];
             float rib = r.p.x - .302f + swing * 2.7f - y * .11f;
             float loin = r.p.x + .315f - swing * 1.4f + y * .146f;
             float scap = smooth(.176f, .019f, fabsf(rib)) * cheek;
@@ -448,7 +571,7 @@ struct Bear {
           paint[i][j] = c * (.53f + .54f * bleach) * (.76f + .49f * mottle);
         }
       }
-      size_t start = output.size();
+
       DetailVertex rows[2][31];
       for (int i = 0; i < count; i++) {
         auto *now = rows[i % 2], *prev = rows[1 - i % 2];
@@ -458,7 +581,7 @@ struct Bear {
           V3 around = points[i][(j + 1) % sides] - points[i][(j + sides - 1) % sides];
           V3 n = norm(simd_cross(around, along));
           now[j] = at(points[i][j], n, paint[i][j], 12);
-          now[j].pos.w = arc[i];
+          now[j].pos.w = i % sub ? .5f * (arc[i / sub] + arc[i / sub + 1]) : arc[i / sub];
           now[j].normal.w = .02f + radius * tau * j / sides;
         }
         now[sides] = now[0];
@@ -482,30 +605,37 @@ struct Bear {
           }
         }
       }
-      guards(start, output.size(), rotate({-1, -.58f, 0}), .048f, true);
     }
     void head(const Land &land, const Bear &bear, float t, float locomotion, float run, float body,
               float rock) {
-      float sniff = .012f * sinf(t * 7.1f) + .01f * cosf(t * 9.89f);
-      float feed =
-          smooth(.01f, .77f, sinf(t * .88f - .48f) + .25f) * (1.f - bear.alert) * (1.f - .76f * locomotion);
-      float yaw = bear.turnHead + .127f * sinf(t * 1.47f) + feed * .217f * cosf(2.08f * t);
+      float bout = .82f * t - .53f + .33f * sinf(t * .43f);
+      float feed = smooth(-.18f, .72f, sinf(bout) + .16f) * (1.f - smooth(.25f, .95f, bear.alert)) *
+                   (1.f - .69f * locomotion) * (1.f - run);
+      float breath = sinf(13.8f * t + .77f * sinf(t * 1.61f));
+      float sample = .5f + .5f * cosf(3.97f * t + .84f * sinf(t * .81f));
+      float sniff = .011f * sinf(t * 2.17f) + .008f * breath * sample;
+      float yaw = bear.turnHead + .118f * sinf(t * 1.21f) +
+                  feed * (.194f * cosf(1.74f * t) + .039f * sinf(5.46f * t));
       V3 line = {cosf(yaw), 0, sinf(yaw)}, side = {-sinf(yaw), 0, cosf(yaw)}, vertical = {0, 1, 0};
       float angle = lerp(.076f, -.914f, feed) + .112f * bear.alert + .037f * sinf(t * 2.1f) - .29f * run;
       V3 base = {.346f, .694f + body, rock};
       V3 skull = base + .394f * (line * cosf(angle) + vertical * sinf(angle));
+      skull += line * (feed * (.039f + .022f * sample + .003f * breath));
       float pitch = lerp(-.292f, -.93f, feed) + .176f * bear.alert + sniff + .025f * sinf(t * 1.16f);
       V3 front = line * cosf(pitch) + vertical * sinf(pitch);
       V3 up = vertical * cosf(pitch) - line * sinf(pitch);
       V3 nose = skull + front * .349f - up * .036f;
-      skull.y += feed * (ground(land, nose.x, nose.z) + .084f + sniff - nose.y);
+      // The muzzle follows the actual slope. Short paired inhalations
+      // move it a few millimetres without snapping the entire spine.
+      float height = ground(land, nose.x, nose.z) + .069f + .018f * sample + sniff * .51f;
+      skull.y += smooth(.67f, 1.f, feed) * (height - nose.y);
       auto pt = [&](float x, float y, float z) { return skull + front * x + up * y + side * z; };
       V3 muzzle = bear.cinnamon ? V3{.21, .103, .054} : V3{.104, .058, .034};
       V3 lips = {.008, .005, .004}, soot = {.016, .013, .012};
-      V3 nape = coat * 1.11f;
+
       V3 bridge = Wildlife::blend(coat, muzzle, .27f);
       spine(bear, skull, front, up, side, muzzle, body, rock, run, feed, t);
-      float jaw = feed * (.002f + .005f * sinf(t * 8.f));
+      float jaw = feed * sample * (.003f + .004f * sinf(t * 7.22f));
       fur({{pt(.026f, -.093f, 0), .063f, .103f, under},
            {pt(.097f, -.105f, 0), .061f, .088f, under},
            {pt(.17f, -.107f, 0), .044f, .068f, bridge * .68f},
@@ -513,7 +643,7 @@ struct Bear {
            {pt(.286f, -.106f - jaw, 0), .026f, .057f, muzzle * .73f},
            {pt(.314f, -.101f - jaw, 0), .017f, .045f, bridge},
            {pt(.329f, -.09f - jaw, 0), .009f, .036f, lips}},
-          16, .009f, -front, side);
+          16, side);
       // A tapered, nearly level nasal pad with two depressed nares.
       // Shape both recesses in the pad; there are no separate round plugs.
       int slices = close ? 32 : 16;
@@ -543,6 +673,8 @@ struct Bear {
           V3 along = padP[std::min(rows - 1, i + 1)][j] - padP[std::max(0, i - 1)][j];
           V3 around = padP[i][(j + 1) % slices] - padP[i][(j + slices - 1) % slices];
           now[j] = at(padP[i][j], norm(simd_cross(around, along)), padC[i][j], 13);
+          now[j].pos.w = pad[i][0];
+          now[j].normal.w = 2.04f + .31f * j / slices;
         }
         if (i)
           for (int j = 0; j < slices; j++) {
@@ -553,7 +685,8 @@ struct Bear {
       }
       for (float s : {-1.f, 1.f}) {
         V3 dark = {.0015, .001, .001};
-        skin({{pt(.176f, -.095f, s * .061f), .001f, .001f, under},
+        tube(.183f,
+             {{pt(.176f, -.095f, s * .061f), .001f, .001f, under},
               {pt(.215f, -.092f, s * .056f), .004f, .005f, lips},
               {pt(.27f, -.092f, s * .054f), .005f, .006f, lips},
               {pt(.304f, -.091f, s * .049f), .005f, .006f, lips},
@@ -581,7 +714,7 @@ struct Bear {
               pigment *= 1.f - .61f * q.y;
             row[j] = at(eye(u, v, z), normal, pigment, mat);
             row[j].pos.w = u;
-            row[j].normal.w = 2.06f + v;
+            row[j].normal.w = 2.06f + q.y * x * .76f * (1.f - .39f * q.x * q.x);
           }
           if (layer)
             for (int j = 0; j < nseg; j++) {
@@ -613,7 +746,7 @@ struct Bear {
                                       {.052f, .059f, .015f, -.006f}, {.081f, .063f, .011f, -.01f},
                                       {.102f, .057f, .008f, -.014f}, {.122f, .042f, .008f, -.017f},
                                       {.133f, .025f, .006f, -.019f}, {.14f, .002f, .001f, -.021f}};
-        size_t start = output.size();
+
         V3 ep[8][24], ec[8][24];
         int cnt = close ? 24 : 12;
         for (int i = 0; i < 8; i++)
@@ -643,34 +776,36 @@ struct Bear {
               triangle(row[j], prev[k], row[k]);
             }
         }
-        guards(start, output.size(), rotate(earDir), .018f, false);
       }
     }
     void draw(const Land &land, const Bear &bear, float t) {
-      float stride = smooth(.008f, .31f, bear.speed);
-      float run = smooth(1.1f, 4.2f, bear.speed);
+      float stride = smooth(.008f, .31f, bear.gaitSpeed);
+      float run = smooth(1.1f, 4.2f, bear.gaitSpeed);
       float tPhase = tau * bear.phase;
-      float rock = .036f * sinf(tPhase + .39f) * stride * (1.f - .77f * run);
-      float body = lerp(.016f * sinf(tPhase * 2.f - .48f), .051f + .076f * cosf(tPhase + .47f), run) * stride;
-
-      for (float s : {-1.f, 1.f})
-        for (bool rear : {false, true})
-          leg(land, bear, s, rear, stride, run, body, rock);
+      float rock =
+          (.017f * sinf(tPhase + .39f) * stride + .043f * bear.sway + .008f * bear.pivot * sinf(tPhase)) *
+          (1.f - .71f * run);
+      float body =
+          lerp(.013f * sinf(tPhase * 2.f - .48f), .044f + .053f * cosf(tPhase + .47f), run) * stride +
+          .032f * bear.support;
+      for (int i = 0; i < 4; i++)
+        leg(land, bear, i, body, rock);
       head(land, bear, t, stride, run, body, rock);
     }
   };
   void append(const Land &land, const Walker &visitor, double, vector<DetailVertex> &destination) const {
     if (visitor.range(site) > 490)
       return;
-    float distance = hypotf(visitor.x - pos.x, visitor.z - pos.y) / std::max(.1f, visitor.zoom);
+
     V2 f = Wildlife::direction(heading);
     float slope = land.y(pos.x + f.x * .5f, pos.y + f.y * .5f) - land.y(pos.x - f.x * .5f, pos.y - f.y * .5f);
     V3 forward = Skin::norm({f.x, clamp(slope, -.31f, .31f), f.y});
     V3 right = {-f.y, 0, f.x};
     V3 origin = {pos.x, land.y(pos.x, pos.y), pos.y};
     V3 coat = cinnamon ? V3{.078, .033, .016} : V3{.0165f, .0127f, .0109f};
-    Skin skin = {destination, origin, forward,       simd_cross(right, forward),
-                 right,       scale,  distance < 62, smooth(18, 4, distance)};
+    // Keep the topology and UV chart fixed even across binocular zoom.
+    Skin skin = {destination, origin, forward, simd_cross(right, forward), right, scale, true, 0.f};
+    skin.reference = visitor.eye();
     Model model = {skin, coat, coat * .58f};
     model.draw(land, *this, float(clock) + (cinnamon ? .21f : 0.f));
   }

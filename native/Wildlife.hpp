@@ -5,6 +5,13 @@
 // Simulation and geometry are separate so shadows, reflections, stills and
 // binoculars all use precisely the same animal and the same instant.
 struct Wildlife {
+  // A hoof is fixed to the terrain between touchdown and lift-off. Swing
+  // state belongs to the simulation so camera passes cannot advance it.
+  struct Foot {
+    V2 point{}, start{}, target{};
+    float heading = 0, startYaw = 0, yaw = 0, lift = 0, age = 0, duration = 0, amplitude = 0;
+    bool raised = false, released = false;
+  };
   struct Deer {
     V2 home;
     float heading, size;
@@ -12,11 +19,18 @@ struct Wildlife {
     float speed = 0, phase = 0, alert = 0, flee = 0, look = 0;
     float facing = heading, decision = 0, desiredSpeed = 0, pivot = 0;
     int sequence = 0;
+    std::array<Foot, 4> feet{};
+    bool posed = false;
+    float feeding = 0, feedRate = 0, reach = 0, reachRate = 0;
+    float walk = 0, bound = 0, roll = 0, rise = 0, riseRate = 0;
+    float turnRate = 0, gazeRate = 0;
   };
   std::array<Deer, 3> herd{{{{10552.1f, 10925.5f}, .09f, 1.085f},
                             {{10557.3f, 10923.1f}, 2.85f, .97f},
                             {{10546.9f, 10924.0f}, -.44f, .84f}}};
   vector<DetailVertex> vertices;
+  // Rest coordinates are independent of motion and observer distance.
+  std::array<vector<V2>, 3> coatUV;
   double clock = 0;
   float alarm = 0, climb = 0;
   static constexpr float tau = 6.283185307f;
@@ -54,6 +68,118 @@ struct Wildlife {
       return true;
     };
     return freeOf(timber) && freeOf(land.solid);
+  }
+  static float relax(float x, float target, float frequency, float dt) {
+    return lerp(x, target, 1.f - expf(-frequency * dt));
+  }
+  static void spring(float &x, float &velocity, float target, float frequency, float dt) {
+    float error = x - target, impulse = velocity + frequency * error;
+    float decay = expf(-frequency * dt);
+    x = target + (error + impulse * dt) * decay;
+    velocity = (velocity - impulse * frequency * dt) * decay;
+  }
+  static V2 restOffset(bool rear, float side) {
+    return {(rear ? -.447f : .382f) + (rear ? -.067f : .054f) * side, side * (rear ? .107f : .113f)};
+  }
+  static V2 footSite(const Deer &d, bool rear, float side, float yaw, float lead, float stride) {
+    V2 rest = restOffset(rear, side);
+    V2 x = direction(yaw), z = {-x.y, x.x};
+    float home = lerp(rest.x, rear ? -.433f : .36f, stride);
+    return d.pos + d.size * (x * (home + lead) + z * rest.y);
+  }
+  void articulate(Deer &d, int id, float dt) {
+    // Independent bouts of browsing. Alarm lifts the head promptly, then
+    // the weight of the neck settles more slowly back into the grass.
+    float t = float(clock);
+    float browse = .55f +
+                   .64f * sinf(t * (.672f + .041f * id) + 2.46f * id - 1.58f + .42f * sinf(.37f * t + id)) +
+                   .18f * sinf(t * 1.33f + id);
+    float wanted = smooth(.12f, .86f, browse) * (1.f - d.alert) * (1.f - smooth(.15f, .83f, d.speed));
+    if (!d.posed) {
+      d.feeding = wanted;
+      d.reach = wanted;
+    }
+    spring(d.feeding, d.feedRate, wanted, wanted < d.feeding ? 9.8f : 5.8f, dt);
+    spring(d.reach, d.reachRate, d.feeding, 14.f, dt);
+    d.walk = relax(d.walk, smooth(.025f, .41f, d.speed), 12, dt);
+    d.bound = relax(d.bound, smooth(.96f, 4.6f, d.speed), 12, dt);
+
+    float speed = d.speed / d.size, run = d.bound;
+    float step = lerp(.89f, 2.21f, run);
+    float cadence = speed / step + fabsf(d.turnRate) * (.61f * d.pivot);
+    float stance = lerp(.63f, .27f, run);
+    d.phase = fmodf(d.phase + dt * cadence, 1.f);
+    float heave = 0, lowest = 1, rock = 0;
+    for (int i = 0; i < 4; ++i) {
+      Foot &f = d.feet[i];
+      bool rear = i & 1;
+      float side = i < 2 ? -1.f : 1.f;
+      V2 neutral = footSite(d, rear, side, d.heading, 0, d.walk);
+      if (!d.posed) {
+        f.point = neutral;
+        f.heading = d.heading;
+      }
+      V2 error = (f.point - neutral) / d.size;
+      V2 facing = direction(d.heading), across = {-facing.y, facing.x};
+      float fore = simd_dot(error, facing), lateral = simd_dot(error, across);
+      // Walking is a four-beat cycle. During a bound the pairs draw
+      // together, with a small stagger between the left and right landings.
+      float beat = (side < 0 ? .5f : 0) + (rear ? .25f : 0);
+      float lead = (rear ? .015f : .095f) + side * .014f;
+      float cycle = d.phase + beat + run * remainderf(lead - beat, 1.f);
+      cycle -= floorf(cycle);
+      bool released = cycle > stance;
+      bool overdue = fore < -.33f || fabsf(lateral) > .17f;
+      bool settle = speed < .04f && d.pivot < .05f && simd_length(error) > .179f;
+      f.age += dt;
+      if (!f.raised &&
+          (overdue || (settle && f.age > .32f + .093f * i) || (released && !f.released && cadence > .07f))) {
+        f.raised = true;
+        f.start = f.point;
+        f.startYaw = f.heading;
+        f.age = 0;
+        f.duration = clamp((1.f - stance) / std::max(.1f, cadence), .15f, .34f);
+        if (fabsf(d.turnRate) > 1.f)
+          f.duration = lerp(f.duration, .155f, smooth(1.f, 3.9f, fabsf(d.turnRate)));
+        if (settle)
+          f.duration = .29f;
+        f.amplitude = settle ? .053f : lerp(.087f, .328f, run) * (.94f + .12f * hash(id, i, 788));
+      }
+      f.released = released;
+      if (f.raised) {
+        float u = clamp(f.age / f.duration, 0.f, 1.f), remain = f.duration * (1 - u);
+        // Forecast the next footprint only while the hoof is in the air.
+        // Freeze the landing point before contact to decouple tracking,
+        // camera rate and the last few millimetres of the downswing.
+        if (u < .91f) {
+          float yaw = d.heading + clamp(d.turnRate * remain, -.45f, .45f);
+          float ahead = std::min(.292f, speed * .5f * stance / std::max(.64f, cadence));
+          V2 target = footSite(d, rear, side, yaw, ahead + remain * speed, d.walk);
+          float follow = f.age == 0 ? 1.f : 1.f - expf(-dt * 41.f * (1.f - smooth(.66f, .91f, u)));
+          f.target += (target - f.target) * follow;
+          f.yaw = yaw;
+        }
+        float blend = smooth(.043f, .954f, u);
+        f.point = f.start + (f.target - f.start) * blend;
+        f.heading = f.startYaw + turn(f.yaw - f.startYaw) * blend;
+        float arc = std::max(0.f, sinf(.5f * tau * u));
+        f.lift = f.amplitude * arc * sqrtf(arc);
+        if (u >= 1.f) {
+          f.age = 0;
+          f.raised = false;
+          f.lift = 0;
+        }
+      }
+      heave += f.lift;
+      lowest = std::min(lowest, f.lift);
+      rock += f.lift * side;
+    }
+    // Compression under load and a smooth suspension phase. No vertical
+    // impulse on a change of gait or when an obstacle interrupts a stride.
+    float lift = run * (.76f * lowest + .034f * heave - .032f) + d.walk * .009f * sinf(d.phase * tau * 2);
+    spring(d.rise, d.riseRate, lift, 51.f, dt);
+    d.roll = relax(d.roll, rock * .044f, 15, dt);
+    d.posed = true;
   }
   void step(const Land &land, const Walker &visitor, int id, float dt) {
     auto &d = herd[id];
@@ -120,9 +246,11 @@ struct Wildlife {
       }
     }
     float yaw = turn(d.facing - d.heading);
-    float maxTurn = dt * (d.flee > 0 ? 5.5f : 1.34f);
+    float maxTurn = dt * (d.flee > 0 ? lerp(4.15f, 2.5f, d.bound) : 1.34f);
     float steering = d.flee > 0 ? 1.f : 1.f - smooth(.17, .55, d.alert);
     float rotation = clamp(yaw, -maxTurn, maxTurn) * steering;
+    d.turnRate = relax(d.turnRate, rotation / std::max(.0001f, dt), 15, dt);
+    rotation = d.turnRate * dt;
     d.heading += rotation;
     float target = d.desiredSpeed * (1.f - smooth(.7, 1.67, fabsf(yaw)));
     target *= steering;
@@ -131,7 +259,7 @@ struct Wildlife {
     float turning =
         smooth(.11f, .95f, fabsf(rotation) / std::max(dt, .001f)) * (1.f - smooth(.08, .61, d.speed));
     d.pivot = lerp(d.pivot, turning, 1 - expf(-dt * 12.f));
-    d.phase = fmodf(d.phase + fabsf(rotation) * turning * .69f, 1.f);
+
     float travel = d.speed * dt;
     if (travel > .000001f) {
       V2 delta = direction(d.heading) * travel + d.residue;
@@ -143,7 +271,6 @@ struct Wildlife {
       if (free) {
         d.residue = delta - (next - d.pos);
         d.pos = next;
-        d.phase = fmodf(d.phase + travel / (d.size * lerp(1.02f, 2.28f, smooth(.92, 5.2, d.speed))), 1.f);
       } else {
         d.speed = 0;
         d.decision = 0;
@@ -151,7 +278,9 @@ struct Wildlife {
       }
     }
     float look = clamp(turn(atan2f(-away.y, -away.x) - d.heading), -1.04f, 1.04f);
-    d.look = lerp(d.look, (d.flee > 0 ? 0 : look * d.alert), 1 - expf(-dt * 3.9f));
+    float aim = d.flee > 0 ? clamp(d.turnRate * .118f, -.47f, .47f) : look * d.alert;
+    spring(d.look, d.gazeRate, aim, 9.f, dt);
+    articulate(d, id, dt);
   }
   void advance(const Land &land, const Walker &visitor, double dt) {
     if (visitor.range(2) > 550)
@@ -187,7 +316,9 @@ struct Wildlife {
     bool close;
     float detail = 0;
     V3 rotate(V3 v) const { return forward * v.x + up * v.y + right * v.z; }
-    V3 world(V3 v) const { return origin + rotate(v) * scale; }
+    // Local for rendering. The terrain queries continue to use the absolute origin.
+    V3 reference{};
+    V3 world(V3 v) const { return (origin - reference) + rotate(v) * scale; }
     static V3 norm(V3 v) { return v / sqrtf(std::max(1e-14f, simd_length_squared(v))); }
     DetailVertex at(V3 p, V3 n, V3 c, int material) const {
       return {vec(world(p), p.x + .23f * p.z), vec(rotate(n), p.y - .21f * p.x + .48f * p.z),
@@ -393,40 +524,38 @@ struct Wildlife {
     }
     static V3 between(V3 a, V3 b, float t) { return a + (b - a) * t; }
     float ground(const Land &land, float x, float z) const {
-      V3 w = world({x, 0, z});
+      V3 w = origin + rotate({x, 0, z}) * scale;
       return (land.y(w.x, w.z) - w.y) / (scale * up.y);
     }
     // The offset between shoulder, elbow and carpus differs from the
     // offset between hip, stifle and hock. The hoof stays put during stance.
-    void limb(const Land &land, const Deer &d, V3 coat, float s, bool rear, float stride, float run,
-              float body) {
-      float timing = (s < 0 ? .5f : 0) + (rear ? .25f : 0);
-      float cycle = d.phase + lerp(timing, rear ? .04f : .135f, run);
-      cycle -= floorf(cycle);
-      float stance = lerp(.63f, .29f, run);
-      float flight = saturate01((cycle - stance) / (1 - stance));
-      float progression = cycle < stance ? cycle / stance : 1.f - smooth(0, 1, flight);
-      float offset = stride * (.5f - progression) * stance * lerp(1.02f, 2.28f, run);
-      float lift =
-          std::max(0.f, sinf(flight * tau * .5f)) * std::max(stride, d.pivot) * lerp(.091f, .354f, run);
-      float tuck = lift * (.67f + .42f * cosf(flight * tau * .5f));
-      // A resting deer transfers weight to one hind leg. Keep the four
-      // hooves staggered along the ground even when seen in profile.
-      float rest = (rear ? -.083f : .069f) * s * (1.f - stride) * (.94f + .17f * sinf(d.heading));
-      float x = (rear ? -.447f : .382f) + offset + rest, z = s * (rear ? .107f : .113f);
-      float foot = ground(land, x, z) + lift;
-      V3 toe = {x, foot + .033f, z};
-      V3 ankle = toe + V3{-.042f + tuck * .079f, .084f + tuck * .061f, 0};
-      V3 joint = {rear ? -.389f : .341f, body + (rear ? .878f : .847f), s * .095f};
-      V3 elbow = joint + V3{(rear ? .107f : -.052f) + offset * .27f + tuck * (rear ? .23f : .16f),
-                            -.258f + .098f * lift, s * .018f};
-      // Two-link inverse kinematics in the sagittal plane.
+    void limb(const Land &land, const Deer &d, V3 coat, float s, bool rear, float, float, float body) {
+      auto &f = d.feet[(s > 0 ? 2 : 0) + (rear ? 1 : 0)];
+      V2 sole = d.posed ? f.point : footSite(d, rear, s, d.heading, 0, 0);
+      float lift = f.lift;
+      float terrain = land.y(sole.x, sole.y);
+      V3 delta = {sole.x - d.pos.x, terrain - origin.y, sole.y - d.pos.y};
+      V3 toe = V3{simd_dot(delta, forward), simd_dot(delta, up), simd_dot(delta, right)} / scale;
+      toe.y += .032f + lift;
+      float offset = toe.x - (rear ? -.433f : .36f);
+      float progress = f.raised ? f.age / f.duration : 0;
+      float tuck = lift * (.75f + .23f * cosf(progress * tau * .5f));
+      float lateral = toe.z - s * .11f;
+      V3 ankle = toe + V3{-.042f + tuck * .113f, .082f + tuck * .054f, 0};
+      V3 joint = {(rear ? -.389f : .341f) + offset * .093f,
+                  body + (rear ? .878f : .847f) + s * d.roll + .046f * lift, s * .095f + lateral * .16f};
+      // Translate the shoulder blade with the forward reach. The stifle
+      // moves forward as the hind hoof tucks, opposite to the carpus.
+      V3 elbow = joint + V3{(rear ? .107f : -.052f) + offset * .24f + tuck * (rear ? .20f : -.045f),
+                            -.258f + .095f * lift, s * .018f + lateral * .32f};
       V3 axis = ankle - elbow;
       float len = std::max(.01f, simd_length(axis));
-      float height = sqrtf(std::max(.001f, sq(rear ? .289f : .234f) - sq(.5f * len)));
+      float slack = sq(rear ? .287f : .238f) - sq(.5f * len);
+      // A soft extension limit keeps the bend continuous at full reach.
+      float height = sqrtf(.00039f + .5f * (slack + sqrtf(slack * slack + .000013f)));
       V3 mid = between(elbow, ankle, rear ? .54f : .51f) +
                V3{-axis.y, axis.x, 0} * ((rear ? -1.f : 1.f) * height / len);
-      mid.x += rear ? -.024f : -.014f;
+      mid.x += rear ? -.024f : -.011f;
       V3 pale = blend(coat, {.49, .376, .289}, .24f);
       V3 dark = coat * .48f;
       skin({{joint + V3{.013f, .112f, 0}, .047f, .034f, coat * .91f},
@@ -446,15 +575,17 @@ struct Wildlife {
             {toe, .022f, .023f, dark}},
            14, rear ? Haunch : Shoulder);
       V3 horn = {.035, .023, .014};
+      float yaw = d.posed ? f.heading - d.heading : 0;
+      V3 cross = {-sinf(yaw), 0, cosf(yaw)};
       for (float split : {-.013f, .013f}) {
-        V3 hoof = toe + V3{.003f, -.008f, split};
+        V3 hoof = toe + V3{.003f * cosf(yaw), -.008f, .003f * sinf(yaw)} + cross * split;
         float tilt = tuck * (rear ? 1.71f : 2.61f);
-        V3 point = {cosf(tilt), -sinf(tilt), 0};
+        V3 point = {cosf(tilt) * cosf(yaw), -sinf(tilt), cosf(tilt) * sinf(yaw)};
         skin({{hoof - point * .033f, .011f, .006f, horn},
               {hoof, .031f, .015f, horn},
               {hoof + point * .036f - V3{0, .006f, 0}, .022f, .012f, horn},
               {hoof + point * .059f - V3{0, .013f, 0}, .008f, .004f, horn}},
-             7, Plain, {0, 0, 1}, 13);
+             7, Plain, cross, 13);
       }
     }
     // A mule deer's beam forks into paired Y-shaped tines.
@@ -498,25 +629,30 @@ struct Wildlife {
     }
     void head(const Land &land, const Deer &d, V3 coat, int id, float time, float run, float body,
               float gait) {
-      float feed = smooth(.0f, 1.f, .47f + .75f * sinf(time * .734f + id * 1.54f - 1.66f));
-      feed *= 1.f - d.alert;
-      feed *= 1.f - smooth(.3f, 1.47f, d.speed);
-      float angle = lerp(1.025f, -.86f, feed) - run * .66f + .035f * sinf(time * 2.17f) + gait * .065f;
-      float yaw = d.look + .088f * sinf(time * .99f) + .043f * sinf(time * 1.61f + id);
+      // Gaze leads the neck in a turn. The poll and lower jaw lag the
+      // shoulder as the animal takes a bite or looks up from a graze.
+      float feed = d.feeding, bite = d.reach;
+      float angle = lerp(1.025f, -.849f, feed) - run * .546f + .023f * sinf(time * 2.17f) + gait * .038f;
+      float yaw = d.look + .088f * sinf(time * .99f) + .043f * sinf(time * 1.61f + id) +
+                  bite * (.164f * sinf(time * 1.96f + id) + .069f * sinf(time * 3.11f));
+      float swivel = yaw * lerp(.53f, .77f, feed);
+      V3 neckSide = {-sinf(swivel), 0, cosf(swivel)}, axis = {cosf(swivel), 0, sinf(swivel)};
       V3 side = {-sinf(yaw), 0, cosf(yaw)}, forward = {cosf(yaw), 0, sinf(yaw)};
       V3 vertical = {0, 1, 0};
-      V3 base = {.358f, .847f + body, 0};
-      V3 top = base + forward * (.568f * cosf(angle)) + vertical * (.568f * sinf(angle));
-      float pitch = lerp(-.554f, -1.22f, feed) + .032f * cosf(2.93f * time) + .091f * d.alert;
+      V3 base = {.358f + .018f * feed, .847f + body - .014f * feed, d.roll * .64f};
+      float pitch = lerp(-.554f, -1.22f, bite) + .032f * cosf(2.93f * time) + .091f * d.alert;
       V3 front = forward * cosf(pitch) + vertical * sinf(pitch);
       V3 up = vertical * cosf(pitch) - forward * sinf(pitch);
-      // Ground the muzzle on uneven patches without folding the neck.
-      V3 nose = top + front * .318f;
-      float target = ground(land, nose.x, nose.z) + .097f + .021f * cosf(4.7f * time);
-      top.y += feed * (target - nose.y);
+      // Solve the grazing angle at constant neck length. Do not slide the
+      // skull vertically through the chest while the muzzle is descending.
+      V3 nose = base + axis * (.568f * cosf(angle)) + front * .318f;
+      float target = ground(land, nose.x, nose.z) + .079f + .014f * cosf(4.7f * time);
+      float graze = asinf(clamp((target - nose.y) / .568f, -.945f, .56f));
+      angle = lerp(angle, graze, smooth(.69f, .995f, feed));
+      V3 top = base + axis * (.568f * cosf(angle)) + vertical * (.568f * sinf(angle));
       V3 cream = {.429, .364, .28}, soot = {.018, .014, .013};
       V3 jaw = blend(cream, coat, .58f), deep = coat * .52f;
-      V3 neck = between(base, top, .54f) + V3{-.019f, .037f, 0};
+      V3 neck = between(base, top, .54f) + (vertical * cosf(angle) - axis * sinf(angle)) * .041f;
       float bulk = id == 0 ? 1.f : .92f;
       V3 mane = blend(coat, V3{.061, .049, .043}, .32f);
       // The neck begins inside the shoulder instead of on top of it.
@@ -530,7 +666,7 @@ struct Wildlife {
             {between(neck, top, .87f), .097f * bulk, .077f * bulk, coat * .79f},
             {top, .088f, .072f, coat * .84f},
             {top + front * .047f, .041f, .047f, deep}},
-           24, Bib, side);
+           24, Bib, neckSide);
       auto pt = [&](float x, float y, float z) {
         return top + front * (x * .902f) + up * (y * .923f) + side * (z * .935f);
       };
@@ -551,16 +687,23 @@ struct Wildlife {
             {pt(.326f, -.043f, 0), .035f, .043f, cream * .84f},
             {pt(.345f, -.056f, 0), .016f, .03f, jaw}},
            32, Face, side);
-      float chew = feed * (.0034f + .003f * sinf(time * 10.4f));
-      skin({{pt(.003f, -.072f, 0), .035f, .053f, coat},
-            {pt(.064f, -.082f, 0), .045f, .068f, coat * .84f},
-            {pt(.124f, -.087f, 0), .039f, .059f, jaw * .66f},
-            {pt(.165f, -.093f - chew * .3f, 0), .03f, .047f, jaw * .85f},
-            {pt(.205f, -.09f - chew * .6f, 0), .023f, .038f, jaw},
-            {pt(.266f, -.088f - chew, 0), .019f, .033f, cream * .92f},
-            {pt(.307f, -.085f - chew, 0), .019f, .035f, cream},
-            {pt(.324f, -.082f - chew, 0), .016f, .032f, cream * .89f},
-            {pt(.337f, -.081f - chew, 0), .007f, .022f, jaw}},
+      // Hinge at the back of the cheek and grind sideways on each bite.
+      float period = time * (8.26f + .39f * id) + .58f * sinf(2.41f * time);
+      float chew = bite * (.013f + .012f * sinf(period));
+      auto mandible = [&](float x, float y) {
+        float a = x - .022f, b = y + .072f;
+        return pt(.022f + a * cosf(chew) + b * sinf(chew), -.072f + b * cosf(chew) - a * sinf(chew),
+                  .011f * a * bite * cosf(period));
+      };
+      skin({{mandible(.003f, -.072f), .035f, .053f, coat},
+            {mandible(.064f, -.082f), .045f, .068f, coat * .84f},
+            {mandible(.124f, -.087f), .039f, .059f, jaw * .66f},
+            {mandible(.165f, -.093f), .03f, .047f, jaw * .85f},
+            {mandible(.205f, -.09f), .023f, .038f, jaw},
+            {mandible(.266f, -.088f), .019f, .033f, cream * .92f},
+            {mandible(.307f, -.085f), .019f, .035f, cream},
+            {mandible(.324f, -.082f), .016f, .032f, cream * .89f},
+            {mandible(.337f, -.081f), .007f, .022f, jaw}},
            18, Jaw, side);
       // Short, flattened rhinarium. Keep a pale lower lip and the dark
       // philtrum under the septum, with the nostrils on the lateral planes.
@@ -676,15 +819,19 @@ struct Wildlife {
     void deer(const Land &land, const Deer &d, int id, float t) {
       size_t first = output.size();
       V3 coat = id == 0 ? V3{.125, .087, .063} : id == 1 ? V3{.173, .105, .059} : V3{.214, .115, .067};
-      float stride = smooth(.01f, .37f, d.speed);
-      float run = smooth(.92f, 5.2f, d.speed);
+      float stride = d.walk;
+      float run = d.bound;
       float gait = sinf((d.phase - .313f) * tau) * stride;
-      float body = .014f * stride * sinf(d.phase * tau * 2) + run * (.061f + .116f * gait);
+      float body = d.rise;
       float breath = .006f * cosf(t * 2.84f);
       for (float s : {-1.f, 1.f})
         for (bool rear : {false, true})
           limb(land, d, coat, s, rear, stride, run, body);
-      auto pt = [&](float x, float y) { return V3{x, y + body, 0}; };
+      auto pt = [&](float x, float y) {
+        float shoulders = smooth(-.10f, .31f, x);
+        return V3{x + .013f * d.feeding * shoulders, y + body - .015f * d.feeding * shoulders,
+                  d.roll * (shoulders - .34f)};
+      };
       V3 deep = coat * .68f, rump = {.504, .44, .33};
       // Rounded croup, pronounced withers and a rib cage that draws up
       // into the flank. The brisket extends just beyond the foreleg.
@@ -718,8 +865,19 @@ struct Wildlife {
         auto &v = output[j];
         if (v.material.w != 12)
           continue;
-        V3 relative = (v.pos.xyz - origin) / scale;
+        V3 relative = (v.pos.xyz - world({})) / scale;
         float x = simd_dot(relative, forward), y = simd_dot(relative, up) - body;
+        // On the outside of the croup the upper thigh and barrel share
+        // a continuous coat. Preserve the fold at the base of the thigh
+        // and the pale rump behind it.
+        if (x < -.10f && y > .63f) {
+          float z = simd_dot(relative, right);
+          float hip = smooth(-.57f, -.468f, x) * smooth(-.10f, -.273f, x) * smooth(.63f, .774f, y) *
+                      smooth(.064f, .153f, fabsf(z));
+          V3 contour = forward * ((x + .389f) * .45f) + up * ((y - .834f) * .72f) + right * z;
+          v.normal.xyz = norm(blend(v.normal.xyz, norm(contour), .89f * hip));
+          v.material.xyz = blend(v.material.xyz, coat * .96f, .78f * hip);
+        }
         float stripe = smooth(.93f, 1.055f, y);
         float saddle = smooth(.56f, .84f, y) * (1.f - smooth(.83f, .99f, y));
         float shade = smooth(.53f, .2f, y) * (1.f - smooth(.2f, .1f, y));
@@ -731,7 +889,7 @@ struct Wildlife {
       head(land, d, coat, id, t, run, body, gait);
       // Carry a single lighting normal and guard-hair colour across the
       // overlapping collar and withers. Only blend within the shoulder mass.
-      V3 collar = world({.34f, .835f + body, 0});
+      V3 collar = world(pt(.34f, .835f));
       for (size_t j = first; j < output.size(); ++j) {
         auto &v = output[j];
         if (v.material.w != 12 || v.normal.w >= 2.f)
@@ -879,6 +1037,7 @@ struct Wildlife {
                        right * cosf(bank) - up * sinf(bank),
                        bird ? .93f : 1.f,
                        true};
+      birdSkin.reference = player.eye();
       birdSkin.raven(float(time) + bird * 3.13f, smooth(.03, .51, alarm - climb));
     }
     for (int i = 0; i < 3; i++) {
@@ -889,16 +1048,29 @@ struct Wildlife {
           (land.y(p.x + .47f * f.x, p.y + .47f * f.y) - land.y(p.x - .47f * f.x, p.y - .47f * f.y)) / .94f;
       V3 forward = Skin::norm({f.x, clamp(slope, -.29f, .29f), f.y});
       V3 right = {-f.y, 0, f.x};
-      float distance = hypotf(player.x - p.x, player.z - p.y);
-      Skin skin = {vertices,
-                   {p.x, h, p.y},
-                   forward,
-                   simd_cross(right, forward),
-                   right,
-                   d.size,
-                   distance < 76 * player.zoom};
-      skin.detail = smooth(9.6f, 3.3f, distance / player.zoom);
+      // Every pose and pass uses the same triangle order. The GPU groom
+      // owns the silhouette, so there are no camera-dependent CPU tufts.
+      Skin skin = {vertices, {p.x, h, p.y}, forward, simd_cross(right, forward), right, d.size, true};
+      skin.reference = player.eye();
+      size_t first = vertices.size();
+      auto &uv = coatUV[i];
+      if (uv.empty()) {
+        // Bind in a standing pose even when a visitor first sees the herd
+        // mid-stride. Sample once per animal, never once per render pass.
+        Deer rest{p, d.heading, d.size};
+        skin.deer(land, rest, i, 0.f);
+        uv.reserve(vertices.size() - first);
+        for (size_t j = first; j < vertices.size(); ++j)
+          uv.push_back(V2{vertices[j].pos.w, vertices[j].normal.w});
+        vertices.resize(first);
+      }
       skin.deer(land, d, i, float(clock) + 8.91f * i);
+      if (vertices.size() - first == uv.size()) {
+        for (size_t j = first; j < vertices.size(); ++j) {
+          vertices[j].pos.w = uv[j - first].x;
+          vertices[j].normal.w = uv[j - first].y;
+        }
+      }
     }
     return vertices;
   }

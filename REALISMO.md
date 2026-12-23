@@ -1,6 +1,6 @@
 # Como o vale ganha vida
 
-[Guia e controles](LEIA-ME.md) · [Vídeo de 54 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.5.0/Yosemite-2.5.mp4) · [Código nativo](native)
+[Guia e controles](LEIA-ME.md) · [Vídeo de 54 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.6.0/Yosemite-2.6.mp4) · [Código nativo](native)
 
 As imagens desta página foram capturadas no aplicativo para macOS. Os atalhos levam ao cenário de cada cena. O enquadramento, a luz e a posição dos animais dependem de quando você chega e para onde olha.
 
@@ -8,15 +8,15 @@ As imagens desta página foram capturadas no aplicativo para macOS. Os atalhos l
 
 | Clareira de El Capitan · **3** | Corvo diante do paredão |
 | --- | --- |
-| ![Detalhe do focinho, das orelhas e da galhada do veado](capturas/v2.5/buck.jpg) | ![Penas abertas na ponta das asas de um corvo](capturas/v2.5/raven.jpg) |
+| ![Detalhe do focinho, das orelhas e da galhada do veado](capturas/v2.6/buck.jpg) | ![Penas abertas na ponta das asas de um corvo](capturas/v2.6/raven.jpg) |
 
-Os [três veados-mula](native/Wildlife.hpp) alternam entre pastar, observar e fugir. A [postura](capturas/v2.5/portrait.jpg) e a cauda de ponta preta se inspiram nas [referências do National Park Service](https://www.nps.gov/wica/learn/nature/mule-deer-odocoileus-hemionus.htm). Escolhem a direção levando em conta o terreno, os obstáculos, o grupo e a velocidade do visitante. O comprimento da passada acompanha o deslocamento. A mandíbula, as pálpebras e cada orelha têm movimentos próprios. Os dois corvos seguem arcos de voo e ganham altura com o alarme do grupo. O pulso dobra e as penas externas se abrem durante a batida das asas.
+Os [três veados-mula](native/Wildlife.hpp) alternam entre pastar, observar e fugir. A [postura](capturas/v2.6/portrait.jpg) e a cauda de ponta preta se inspiram nas [referências do National Park Service](https://www.nps.gov/wica/learn/nature/mule-deer-odocoileus-hemionus.htm). Escolhem a direção levando em conta o terreno, os obstáculos, o grupo e a velocidade do visitante. A posição de cada casco fica fixa no terreno durante o apoio. O joelho e o jarrete se dobram em função da distância à anca. A passada, a inclinação do corpo e a altura do peito variam entre caminhada e fuga. A mandíbula, as pálpebras e cada orelha têm movimentos próprios. Os dois corvos seguem arcos de voo e ganham altura com o alarme do grupo. O pulso dobra e as penas externas se abrem durante a batida das asas.
 
 | Rio Merced · **2** | Pinheiral · **0** |
 | --- | --- |
-| ![Urso de pelagem canela na outra margem](capturas/v2.5/cinnamon.jpg) | ![Esquilo agarrado à casca do pinheiro](capturas/v2.5/climb.jpg) |
+| ![Urso de pelagem canela na outra margem](capturas/v2.6/cinnamon.jpg) | ![Esquilo agarrado à casca do pinheiro](capturas/v2.6/climb.jpg) |
 
-Os [dois ursos](native/Bear.hpp) são da mesma espécie. Veja de perto o [urso de Yosemite Creek](capturas/v2.5/black-bear.jpg) e o [de pelagem canela](capturas/v2.5/cinnamon-close.jpg). As cores se inspiram nos [ursos-negros de Yosemite](https://www.nps.gov/yose/learn/nature/bears.htm). Cada um escolhe onde farejar, apoia as patas no terreno e pode se afastar do visitante. Os pelos mais longos acompanham o movimento do corpo. A área das árvores e pedras que restringe a caminhada do urso independe da câmera.
+Os [dois ursos](native/Bear.hpp) são da mesma espécie. Veja de perto o [urso de Yosemite Creek](capturas/v2.6/black-bear.jpg) e o [de pelagem canela](capturas/v2.6/cinnamon-close.jpg). As cores se inspiram nos [ursos-negros de Yosemite](https://www.nps.gov/yose/learn/nature/bears.htm). Cada um escolhe onde farejar, apoia as patas no terreno e pode se afastar do visitante. A sola se orienta pela inclinação local do solo. O cotovelo e o punho acompanham o avanço da escápula sobre a pata apoiada. O tronco distribui o peso entre a frente e a garupa. A área das árvores e pedras que restringe a caminhada do urso independe da câmera.
 
 Os [esquilos](native/Squirrels.hpp) foram inspirados no esquilo-cinzento-ocidental, um dos [mamíferos do parque](https://www.nps.gov/yose/learn/nature/mammals.htm). O do pinheiral parte de um ponto sobre a malha escaneada do tronco. Ele salta pelo capim, acompanha a inclinação e a espessura do pinheiro e espera na casca. O de Vernal Fall se abriga junto à trilha.
 
@@ -26,9 +26,9 @@ Os [esquilos](native/Squirrels.hpp) foram inspirados no esquilo-cinzento-ocident
 
 | O focinho e as orelhas do urso | O esquilo de Vernal Fall |
 | --- | --- |
-| ![Detalhe do pelo e do focinho do urso em Yosemite Creek](capturas/v2.5/snout.jpg) | ![Patas do esquilo em torno da bolota](capturas/v2.5/creek.jpg) |
+| ![Detalhe do pelo e do focinho do urso em Yosemite Creek](capturas/v2.6/snout.jpg) | ![Patas do esquilo em torno da bolota](capturas/v2.6/creek.jpg) |
 
-O [sistema de pelagem](native/Groom.hpp) distribui raízes nos triângulos da pele. A [GPU desenha os tufos](native/Groom.metal) na direção do pelo em cada parte do corpo, com comprimentos e tons variados. A quantidade depende do tamanho aparente do animal. Uma [projeção de luz](native/AnimalLight.metal) de 1.024 × 1.024 acompanha o animal em destaque para captar sombras menores que as da paisagem.
+O [sistema de pelagem](native/Groom.hpp) usa a pele em repouso para distribuir as raízes. Cada tufo mantém sua posição relativa no mesmo triângulo durante a animação. A inércia do movimento e a rajada local inclinam as pontas, com resposta mais discreta nos pelos curtos. A [GPU desenha os tufos](native/Groom.metal) na direção do pelo em cada parte do corpo, com comprimentos e tons variados. A densidade varia com o tamanho aparente do animal. Fios mais finos que um pixel perdem opacidade gradualmente. A projeção usa coordenadas relativas à câmera para preservar detalhes de milímetros em um vale com dezenas de quilômetros. Uma [projeção de luz](native/AnimalLight.metal) de 1.024 × 1.024 acompanha o animal em destaque para captar sombras menores que as da paisagem.
 
 Com **O**, a [lente](native/Optics.metal) calcula quanto desfocar cada região a partir da distância ao animal, da ampliação e da profundidade da imagem. A rolagem ajusta a ampliação durante o acompanhamento. Ao sair, a nitidez volta gradualmente ao restante da cena. Em ampliações altas, ainda pode haver cintilação nos pelos finos, contornos na junção das patas e falhas nas bordas de objetos fora de foco.
 
@@ -36,7 +36,7 @@ Com **O**, a [lente](native/Optics.metal) calcula quanto desfocar cada região a
 
 | Flores na clareira | Luz no pinheiral |
 | --- | --- |
-| ![Tremoços roxos entre hastes de capim](capturas/v2.5/lupine.jpg) | ![Fachos de luz e vegetação baixa na clareira de Tunnel View](capturas/v2.5/forest.jpg) |
+| ![Tremoços roxos entre hastes de capim](capturas/v2.6/lupine.jpg) | ![Fachos de luz e vegetação baixa na clareira de Tunnel View](capturas/v2.6/forest.jpg) |
 
 O terreno de aproximadamente 27 × 19 km usa uma grade de elevação de dois metros. As 5.806.360 árvores mantêm suas posições. A [geometria das copas](native/Forest.hpp) inclui oito variações de coníferas, quatro de carvalhos e duas de árvores secas. O inverno deixa os carvalhos sem folhas. O sistema combina galhos 3D, superfícies curvas com texturas e agulhas em primeiro plano. Imagens substituem gradualmente as copas entre cerca de 88 e 141 m. A transição pode ficar visível com zoom alto.
 
@@ -48,7 +48,7 @@ Duas rochas e um tronco somam 17.200 triângulos provenientes de [escaneamentos 
 
 | Tunnel View | Curry Village |
 | --- | --- |
-| ![O vale na sombra e o topo dos paredões iluminado](capturas/v2.5/last-sun.jpg) | ![Luz das janelas de Curry Village na hora azul](capturas/v2.5/lanterns.jpg) |
+| ![O vale na sombra e o topo dos paredões iluminado](capturas/v2.6/last-sun.jpg) | ![Luz das janelas de Curry Village na hora azul](capturas/v2.6/lanterns.jpg) |
 
 Pressione **G** durante o dia. O sol leva 68 segundos até o entardecer e mais 24 até a hora azul. A sequência então se inverte. **G** também pausa o ciclo e **T** escolhe um clima. O horário é artístico.
 
@@ -59,7 +59,7 @@ Pressione **G** durante o dia. O sol leva 68 segundos até o entardecer e mais 2
 
 Pressione **3**, olhe um pouco para baixo e fique parado por alguns segundos. Repare primeiro no capim à sua frente e depois nas copas mais distantes. Com fones, acompanhe o som do vento conforme ele atravessa a clareira.
 
-O capim, os galhos, as copas, a água e a névoa respondem à mesma rajada. O simulador calcula a intensidade do vento em cada ponto do terreno. As hastes dobram a partir da raiz. A copa responde com atraso e os galhos acompanham a árvore à qual pertencem. O mapa de sombras se atualiza mesmo quando a pessoa está parada.
+O capim, os galhos, as copas, a água e a névoa respondem à mesma rajada. O simulador calcula a intensidade do vento em cada ponto do terreno. As hastes dobram a partir da raiz. Cada [galho](native/TreeWind.metal) gira no ponto em que nasce e herda a inclinação do tronco. Os ramos respondem à rajada local com atrasos diferentes. No carvalho, as folhas das pontas dobram a partir do pecíolo. Nos pinheiros, os dois lados de cada ramo se curvam em torno do eixo central. O interior das copas ainda usa grupos de folhas texturizados. O mapa de sombras acompanha cada quadro da animação, inclusive com a câmera parada.
 
 A passagem a pé ou de bicicleta também afasta as plantas. O capim volta à posição aos poucos. As pequenas áreas escuras junto às raízes são uma aproximação da luz bloqueada pelas touceiras.
 
@@ -67,7 +67,7 @@ A passagem a pé ou de bicicleta também afasta as plantas. O capim volta à pos
 
 Comece em **6** e siga a margem em direção aos degraus. O atalho **9** chega perto das pedras molhadas. Gire devagar, escute a água e observe o brilho mudar nas faces do granito.
 
-![Névoa e respingos perto de Vernal Fall](capturas/v2.5/spray.jpg)
+![Névoa e respingos perto de Vernal Fall](capturas/v2.6/spray.jpg)
 
 A [descrição da Mist Trail pelo National Park Service](https://www.nps.gov/yose/planyourvisit/vernalnevadatrail.htm) orientou a escolha dos degraus e da névoa. O traçado e os degraus são ilustrativos. A superfície usada para caminhar é suavizada.
 
@@ -85,22 +85,26 @@ Em **8**, partindo de um dia claro, aperte **T** duas vezes. Caminhe ou pedale u
 
 O [guia de arquitetura do parque](https://www.nps.gov/yose/learn/management/upload/senseofplace.pdf) e o [estudo histórico de Camp Curry](https://www.nps.gov/parkhistory/online_books/yose/camp_curry_clr.pdf) orientaram detalhes das tendas, das janelas e dos apoios de madeira. A distribuição das construções continua aproximada.
 
-## Testes do aplicativo 2.5
+## Testes do aplicativo 2.6
 
-No Apple M4 Pro, o teste sem janela usa saída de 2.560 × 1.080 e escala de renderização de 124%. Cada média abaixo considera 120 quadros depois de seis de aquecimento. A coluna ciclo inclui simulação, envio dos comandos e espera pela GPU. O tempo na tela varia com a resolução e a carga do Mac.
+No Apple M4 Pro, o teste sem janela usa saída de 2.660 × 1.080 e escala de renderização de 124%. Cada média abaixo considera 120 quadros depois de seis de aquecimento. A coluna ciclo inclui simulação, envio dos comandos e espera pela GPU. O tempo na tela varia com a resolução e a carga do Mac.
 
 | Ponto | GPU em ms | Ciclo em ms |
 | --- | ---: | ---: |
-| Tunnel View | 10,26 | 11,72 |
-| Valley View | 18,68 | 21,03 |
-| El Capitan | 13,39 | 17,59 |
-| Mirror Lake | 19,15 | 20,95 |
-| Glacier Point | 6,22 | 7,49 |
-| Mist Trail | 24,30 | 26,37 |
+| Tunnel View | 12,67 | 13,95 |
+| Valley View | 21,55 | 23,91 |
+| El Capitan | 15,84 | 19,86 |
+| Mirror Lake | 21,42 | 23,13 |
+| Glacier Point | 7,54 | 8,31 |
+| Mist Trail | 25,81 | 27,66 |
 
-**Observação de animais.** Em testes separados de 20 quadros por ponto com **O** ativo e saída de 1.920 × 1.080, as médias do ciclo foram 19,12 ms em Yosemite Falls, 16,24 ms em Valley View, 11,63 ms no Pinheiral, 11,94 ms em Vernal Fall e 16,52 ms em El Capitan. No último quadro de cada tomada, o número de tufos visíveis enviados para desenho variou de 71.249 a 176.758.
+**Observação de animais.** Em testes separados de 20 quadros por ponto com **O** ativo e saída de 1.920 × 1.080, as médias do ciclo foram 20,81 ms em Yosemite Falls, 18,91 ms em Valley View, 14,93 ms no Pinheiral, 14,49 ms em Vernal Fall e 18,05 ms em El Capitan. No último quadro de cada tomada, o número de tufos visíveis enviados para desenho variou de 85.839 a 132.430.
 
-**Continuidade.** Em 16 fronteiras entre células da paisagem, com vento e animações congelados, o maior percentual de pixels cujo canal verde variou mais de 40 em 255 foi de 1,971% ao deslocar a câmera em dois milímetros e de 0,012% mantendo a câmera fixa. A medição cobre apenas os pontos testados.
+**Movimento.** O [teste de animação](native/Motion.hpp) renderiza 180 quadros por cena a intervalos de 1/60 s em 960 × 540. Em cada uma das duas cenas de vento, com a câmera parada, houve 180 atualizações de sombras. Para detectar solavancos periódicos, o teste calcula a variação absoluta de luminosidade entre quadros consecutivos e separa as medições em quatro grupos pela posição no ciclo. As médias variaram de 1,829 a 1,846 em 255 no carvalho e de 0,716 a 0,725 no pinheiral.
+
+Nas outras três cenas, o teste verificou as coordenadas da pelagem em todas as poses e acompanhou os apoios do veado-mula e dos dois ursos. Nenhum ponto de apoio se deslocou enquanto a mesma pata permaneceu plantada. Essa medição acompanha o ponto no terreno. A superfície da pata ainda pode se mover alguns milímetros ao tocar o chão, especialmente em mudanças rápidas de direção.
+
+**Continuidade.** Em 16 fronteiras entre células da paisagem, com vento e animações congelados, o maior percentual de pixels cujo canal verde variou mais de 40 em 255 foi de 1,970% ao deslocar a câmera em dois milímetros e de 0,012% mantendo a câmera fixa. A medição cobre apenas os pontos testados.
 
 **Luz distante.** Em Glacier Point, o sol avançou por 120 intervalos de 1/30 s. O teste em 1.280 × 720 mediu as linhas 190 a 569 da imagem. O pico de pixels com variação superior a 40 em 255 no canal vermelho foi de 0,0023%. A GPU levou em média 8,94 ms por quadro nessa cena.
 
@@ -117,12 +121,15 @@ for mode in wildlife sierra test living elements render
 do
   "$game" --"$mode" "$out" || break
 done
+"$game" --motion
 "$game" --continuity
 "$game" --benchmark
 open "$out"
 ```
 
-Para gravar o vídeo, execute `./scripts/weather-reel.sh --sierra` com Node.js e FFmpeg com drawtext e libx264 instalados. O aplicativo renderiza nove cenas a 30 quadros por segundo em 1.920 × 1.080. A mixagem estéreo usa o vento, a orientação, a proximidade da água e os passos registrados em cada quadro.
+Para gravar o vídeo, execute `./scripts/weather-reel.sh --motion` com Node.js e FFmpeg com drawtext e libx264 instalados. O aplicativo renderiza nove cenas a 60 quadros por segundo em 1.920 × 1.080. A mixagem estéreo usa o vento, a orientação, a proximidade da água e os passos registrados em cada quadro.
+
+Com o vídeo gravado, execute `./scripts/motion-study.sh` para gerar o [estudo de movimento de 24 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.6.0/Yosemite-2.6-details.mp4). O corte mostra cinco trechos ampliados sem áudio. Exibe cada quadro original por 1/30 s, em meia velocidade, sem interpolação.
 
 ### Referências de criação
 
