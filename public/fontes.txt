@@ -1,0 +1,160 @@
+YOSEMITE  ·  VISITA VIRTUAL
+Projeto independente, sem vínculo com o National Park Service.
+
+FOTOGRAFIAS
+
+As obras foram redimensionadas e convertidas para WebP. O aplicativo altera o enquadramento e, conforme a opção, simula movimento, iluminação, névoa e neve. Miniaturas, animações das vistas e adaptações das imagens mantêm as respectivas licenças indicadas abaixo. Para os cartões-postais, os créditos da foto usada também aparecem na margem.
+
+Yosemite Valley from Tunnel View.jpg (tunnel)
+Nitesh Aggerwal · CC BY-SA 3.0 · https://creativecommons.org/licenses/by-sa/3.0
+https://commons.wikimedia.org/wiki/File:Yosemite_Valley_from_Tunnel_View.jpg
+
+Tunnel View 2, Yosemite Valley, Yosemite NP - Diliff.jpg (tunnel-dusk)
+David Iliff · CC BY-SA 3.0 · https://creativecommons.org/licenses/by-sa/3.0
+https://commons.wikimedia.org/wiki/File:Tunnel_View_2,_Yosemite_Valley,_Yosemite_NP_-_Diliff.jpg
+
+Tunnel View, Yosemite, on a snowy morning (13554962825).jpg (tunnel-snow)
+Robbie Shade · CC BY 2.0 · https://creativecommons.org/licenses/by/2.0
+https://commons.wikimedia.org/wiki/File:Tunnel_View,_Yosemite,_on_a_snowy_morning_(13554962825).jpg
+
+Yosemite National Park, Valley View, 2024-07 CN-03.jpg (valley)
+Steffen Schmitz · CC BY-SA 4.0 · https://creativecommons.org/licenses/by-sa/4.0
+https://commons.wikimedia.org/wiki/File:Yosemite_National_Park,_Valley_View,_2024-07_CN-03.jpg
+
+Foggy Retreat, Yosemite National Park - Flickr - Sarath.kuchi.jpg (valley-snow)
+Sarath Kuchi · CC BY-SA 2.0 · https://creativecommons.org/licenses/by-sa/2.0
+https://commons.wikimedia.org/wiki/File:Foggy_Retreat,_Yosemite_National_Park_-_Flickr_-_Sarath.kuchi.jpg
+
+Yosemite Valley - El Capitan from the medows - 1.jpg (capitan)
+Jarek Tuszyński · CC BY 4.0 · https://creativecommons.org/licenses/by/4.0
+https://commons.wikimedia.org/wiki/File:Yosemite_Valley_-_El_Capitan_from_the_medows_-_1.jpg
+
+Waterfall in yosemite (Unsplash).jpg (falls)
+Quentin Dr · CC0 · http://creativecommons.org/publicdomain/zero/1.0/deed.en
+https://commons.wikimedia.org/wiki/File:Waterfall_in_yosemite_(Unsplash).jpg
+
+Symmetry in Yosemite (Unsplash).jpg (mirror)
+Quentin Dr · CC0 · http://creativecommons.org/publicdomain/zero/1.0/deed.en
+https://commons.wikimedia.org/wiki/File:Symmetry_in_Yosemite_(Unsplash).jpg
+
+Mirror Lake relection, Yosemite.jpg (mirror-snow)
+Mike Baird · CC BY 2.0 · https://creativecommons.org/licenses/by/2.0
+https://commons.wikimedia.org/wiki/File:Mirror_Lake_relection,_Yosemite.jpg
+
+Vernal Falls, Yosemite (42561028684).jpg (vernal)
+Pedro Szekely · CC BY-SA 2.0 · https://creativecommons.org/licenses/by-sa/2.0
+https://commons.wikimedia.org/wiki/File:Vernal_Falls,_Yosemite_(42561028684).jpg
+
+Half Dome with Eastern Yosemite Valley (50MP).jpg (glacier)
+Thomas Wolf, www.foto-tw.de · CC BY-SA 3.0 · https://creativecommons.org/licenses/by-sa/3.0
+https://commons.wikimedia.org/wiki/File:Half_Dome_with_Eastern_Yosemite_Valley_(50MP).jpg
+
+EXPLORAÇÃO LIVRE
+
+O cenário usa o modelo de elevação e as ortoimagens do mapa. As árvores, as pedras e a vegetação rasteira são distribuídas pelo simulador. Os céus são panoramas da Poly Haven. As copas distantes usam renderizações locais de dois modelos Fir Tree 01, também da Poly Haven.
+
+Caminhos · National Park Service via USGS The National Map · Trails
+https://carto.nationalmap.gov/arcgis/rest/services/transportation/MapServer/37
+Rios e córregos · USGS National Hydrography Dataset · Flowline — Large Scale
+https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer/6
+As linhas foram recortadas e convertidas em coordenadas locais. A largura, a profundidade, o escoamento, os reflexos e a forma das cachoeiras são aproximações visuais. A queda de Yosemite usa duas seções.
+
+Texturas da Poly Haven, sob CC0 · https://polyhaven.com/license
+Fir Tree 01 · Rob Tuytel e Rico Cilliers · https://polyhaven.com/a/fir_tree_01
+Knotted Pine Bark · Dimitrios Savva · https://polyhaven.com/a/knotted_pine_bark
+Dry Ground Rocks · Rob Tuytel · https://polyhaven.com/a/dry_ground_rocks
+Rock Face 03 · Dario Barresi e Rico Cilliers · https://polyhaven.com/a/rock_face_03
+Withered Grass · Charlotte Baglioni · https://polyhaven.com/a/withered_grass
+
+Kloofendal 48d Partly Cloudy Pure Sky · Greg Zaal e Jarod Guest · https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky
+Qwantani Sunset Pure Sky · Greg Zaal e Jarod Guest · https://polyhaven.com/a/qwantani_sunset_puresky
+Kloofendal Overcast Pure Sky · Greg Zaal · https://polyhaven.com/a/kloofendal_overcast_puresky
+Pine Bark · Dimitrios Savva · https://polyhaven.com/a/pine_bark
+Rock Face 04 · Dimitrios Savva · https://polyhaven.com/a/rock_face_04
+Leafy Grass · Charlotte Baglioni · https://polyhaven.com/a/leafy_grass
+Lichen Rock · Rico Cilliers · https://polyhaven.com/a/lichen_rock
+
+A textura de reserva trees.webp da versão anterior foi adaptada de uma fotografia de Dietmar Rabich. O modo livre usa as árvores em 3D e as renderizações locais descritas acima.
+Yosemite National Park (CA, USA), Mariposa Grove of Giant Sequoias -- 2012 -- 4599
+Dietmar Rabich · CC BY-SA 4.0 · https://creativecommons.org/licenses/by-sa/4.0/
+https://commons.wikimedia.org/wiki/File:Yosemite_National_Park_(CA,_USA),_Mariposa_Grove_of_Giant_Sequoias_--_2012_--_4599.jpg
+
+RELEVO E MAPA
+
+Ortoimagens do The National Map, U.S. Geological Survey, USGS Imagery Only.
+https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer
+Terrarium · Mapzen Terrain Tiles, disponibilizados pelo AWS Open Data.
+United States 3DEP (formerly NED) and global GMTED2010 and SRTM terrain data courtesy of the U.S. Geological Survey.
+https://registry.opendata.aws/terrain-tiles/
+https://github.com/tilezen/joerd/blob/master/docs/attribution.md
+Mosaico de imagens, modelo de elevação reamostrado, sombreamento e textura de granito nas encostas mais íngremes. Marcadores, rumos e altitudes são aproximados. O sobrevoo é uma simulação. Não use este mapa para navegação.
+
+PAISAGEM SONORA
+
+Gravações recortadas, convertidas e equalizadas para a simulação. Os sons não foram registrados nos pontos de visita. O ruído grave das cachoeiras foi gerado no aplicativo.
+
+Dawn Chorus · NPS / Jennifer Jerrett · Yellowstone National Park
+https://www.nps.gov/yell/learn/photosmultimedia/sounds-dawnchorus.htm
+
+Bourne woods windy 2020-05-05 0757 · Robert EA Harvey
+Trecho e adaptação sob CC BY-SA 4.0 · https://creativecommons.org/licenses/by-sa/4.0/
+https://commons.wikimedia.org/wiki/File:Bourne_woods_windy_2020-05-05_0757.mp3
+
+Stream river water up close · jackthemurray · CC0
+https://commons.wikimedia.org/wiki/File:433589_jackthemurray_stream-river-water-up-close.wav
+
+Walking on gravel · CC0
+https://commons.wikimedia.org/wiki/File:Walking-on-gravel-38827.ogg
+
+REFERÊNCIAS DO PARQUE
+
+National Park Service · Yosemite National Park
+https://www.nps.gov/yose/planyourvisit/viewpoints.htm
+https://www.nps.gov/yose/planyourvisit/formations.htm
+https://www.nps.gov/yose/planyourvisit/waterfalls.htm
+https://www.nps.gov/yose/planyourvisit/mirrorlaketrail.htm
+https://www.nps.gov/yose/planyourvisit/glacierpoint.htm
+
+SOFTWARE E TIPOGRAFIA
+
+Three.js · https://threejs.org/
+Lucide · https://lucide.dev/
+Manrope · https://github.com/sharanda/manrope
+Source Serif 4 · https://github.com/adobe-fonts/source-serif
+As respectivas licenças acompanham o aplicativo na pasta licenses.
+
+APLICATIVO NATIVO · macOS
+
+Relevo do USGS 3DEP, 1 Meter Digital Elevation Models, CA_YosemiteNP_2019_D19. Oito quadrículas da zona UTM 11, reprojetadas em uma grade de cerca de 2 m. Lacunas completadas com o relevo Mapzen da visita no navegador. Ajustes locais nas margens e no leito de trechos dos rios.
+https://data.usgs.gov/datacatalog/data/USGS%3A77ae0551-c61e-4979-aedd-d797abdcde0e
+https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/Projects/CA_YosemiteNP_2019_D19/0_file_download_links.txt
+
+O renderizador usa trechos das fotos tunnel, valley, capitan, falls, mirror e glacier, descritas na seção Fotografias. Os trechos são reprojetados sobre o relevo e combinados com iluminação, sombras e materiais digitais. As adaptações fotográficas preservam a licença de cada original, inclusive nas capturas. O cenário é aproximado.
+
+Modelos da Poly Haven sob CC0, com conversão de malhas e texturas.
+Boulder 01 · Rico Cilliers · https://polyhaven.com/a/boulder_01
+Fern 02 · Rob Tuytel e Rico Cilliers · https://polyhaven.com/a/fern_02
+Grass Medium 01 · Rob Tuytel e Rico Cilliers · https://polyhaven.com/a/grass_medium_01
+
+Na versão nativa, os cantos são trechos esparsos da gravação Hermit Thrush feita no Yosemite National Park, pelo National Park Service. O vento, a água e os passos usam os registros da seção Paisagem sonora. A versão 2.1 usa a gravação de queda indicada abaixo. Dawn Chorus só toca na edição para navegador.
+https://www.nps.gov/subjects/sound/sounds-hermit-thrush.htm
+
+Waterfall at the Historic Entrance · National Park Service, Mammoth Cave National Park. Trecho recortado, filtrado e equalizado para o simulador. Não foi gravado no Yosemite.
+https://www.nps.gov/maca/learn/nature/soundscapes.htm
+O ruído da bicicleta e a campainha são sínteses originais.
+
+Materiais e modelo da Poly Haven sob CC0, com conversão de texturas e simplificação da malha.
+Forest Ground 04 · Rob Tuytel e Rico Cilliers · https://polyhaven.com/a/forest_ground_04
+Forest Floor · eye-candy.xyz · https://polyhaven.com/a/forest_floor
+Wood Planks · Amal Kumar · https://polyhaven.com/a/wood_planks
+Pine Sapling Small · Rob Tuytel e Rico Cilliers · https://polyhaven.com/a/pine_sapling_small
+Pine Bark · Dimitrios Savva · https://polyhaven.com/a/pine_bark
+
+Referências para as construções e a névoa das cataratas
+Curry Village · https://www.nps.gov/places/000/curry-village.htm
+A Sense of Place · https://www.nps.gov/yose/learn/management/upload/senseofplace.pdf
+Mist Trail · https://www.nps.gov/yose/planyourvisit/vernalnevadatrail.htm
+As cabanas, tendas e mesas foram modeladas para o simulador. A implantação é ilustrativa.
+
+DEMONSTRAÇÃO DA VERSÃO 2.1
+A montagem audiovisual tem licença CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Crédito da montagem e das capturas do simulador a Felipe Lamarca. Os originais mantêm suas licenças. A montagem usa trechos das fotos de Nitesh Aggerwal, Steffen Schmitz, Quentin Dr e Thomas Wolf (www.foto-tw.de), projetadas sobre as montanhas, com mudanças de perspectiva, cor e luz. O vento de Robert EA Harvey, os passos, o rio, o tordo e a cachoeira foram recortados, equalizados e mixados. Os créditos, as fontes e as licenças de cada obra estão acima.

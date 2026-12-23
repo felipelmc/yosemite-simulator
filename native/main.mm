@@ -1,0 +1,678 @@
+#include "Interface.hpp"
+#include "Film.hpp"
+
+static bool testing = false;
+static NSString *testDir = nil;
+@class ParkView;
+@interface Overlay : NSView
+@property(nonatomic, weak) ParkView *park;
+@end
+@interface ParkView : MTKView <MTKViewDelegate, NSWindowDelegate> {
+@public
+  std::unique_ptr<Engine> engine;
+  std::unique_ptr<Ambience> sound;
+  UI ui;
+  Overlay *hud;
+  std::set<unsigned short> keys;
+  double last, lastUI;
+  bool running;
+  bool taking;
+  float lens;
+}
+- (void)unlock;
+- (void)action:(int)id;
+- (void)save;
+@end
+@implementation Overlay
+- (BOOL)isFlipped {
+  return YES;
+}
+- (NSView *)hitTest:(NSPoint)p {
+  return nil;
+}
+- (void)drawRect:(NSRect)r {
+  auto view = self.park;
+  if (!view || !view->engine)
+    return;
+  view->ui.draw(*view->engine, *view->sound, self.bounds.size.width, self.bounds.size.height);
+}
+@end
+
+@implementation ParkView
+- (instancetype)initWithFrame:(NSRect)r device:(id<MTLDevice>)d {
+  self = [super initWithFrame:r device:d];
+  if (!self)
+    return nil;
+  self.colorPixelFormat = finalFormat;
+  self.preferredFramesPerSecond = 75;
+  self.autoResizeDrawable = YES;
+  self.framebufferOnly = YES;
+  self.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  self.paused = YES;
+  lens = 1;
+  engine = std::make_unique<Engine>(d, NSBundle.mainBundle.resourcePath.UTF8String);
+  sound = std::make_unique<Ambience>();
+  if (!testing && [NSUserDefaults.standardUserDefaults objectForKey:@"park-scale"])
+    engine->quality = clamp([NSUserDefaults.standardUserDefaults floatForKey:@"park-scale"], 1.f, 1.5f);
+  hud = [[Overlay alloc] initWithFrame:self.bounds];
+  hud.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  hud.park = self;
+  hud.wantsLayer = YES;
+  [self addSubview:hud];
+  self.delegate = self;
+  self.paused = NO;
+  return self;
+}
+- (BOOL)acceptsFirstResponder {
+  return YES;
+}
+- (void)mtkView:(MTKView *)sender drawableSizeWillChange:(CGSize)size {
+  [hud setNeedsDisplay:YES];
+}
+- (void)unlock {
+  if (ui.locked) {
+    CGAssociateMouseAndMouseCursorPosition(true);
+    [NSCursor unhide];
+    ui.locked = false;
+  }
+  keys.clear();
+  engine->player.vx = engine->player.vz = 0;
+  [hud setNeedsDisplay:YES];
+}
+- (void)lock {
+  if (ui.locked || ui.page)
+    return;
+  if (CGAssociateMouseAndMouseCursorPosition(false) == kCGErrorSuccess) {
+    [NSCursor hide];
+    ui.locked = true;
+    ui.intro = 4;
+  } else
+    ui.notice(@"Arraste o mouse para olhar em volta");
+  [hud setNeedsDisplay:YES];
+}
+- (void)windowDidResignKey:(NSNotification *)note {
+  [self unlock];
+  [self stopAudio];
+  self.paused = YES;
+}
+- (void)stopAudio {
+  sound->pause();
+}
+- (void)windowDidBecomeKey:(NSNotification *)note {
+  last = CACurrentMediaTime();
+  self.paused = NO;
+  [hud setNeedsDisplay:YES];
+}
+- (void)windowWillClose:(NSNotification *)note {
+  [self unlock];
+  sound->pause();
+  self.paused = YES;
+}
+- (void)windowWillEnterFullScreen:(NSNotification *)n {
+  [self unlock];
+}
+- (void)windowWillExitFullScreen:(NSNotification *)n {
+  [self unlock];
+}
+- (void)save {
+  NSString *folder = [NSHomeDirectory() stringByAppendingPathComponent:@"Pictures/Yosemite"];
+  NSError *err = nil;
+  if (![NSFileManager.defaultManager createDirectoryAtPath:folder
+                               withIntermediateDirectories:YES
+                                                attributes:nil
+                                                     error:&err]) {
+    ui.notice(@"Não foi possível criar a pasta de fotos");
+    return;
+  }
+  NSDateFormatter *stamp = [NSDateFormatter new];
+  stamp.dateFormat = @"yyyy-MM-dd HH.mm.ss.SSS";
+  NSString *filename = [NSString stringWithFormat:@"%@ — %@.jpg", ns(spots[engine->player.nearest].label),
+                                                  [stamp stringFromDate:NSDate.date]];
+  try {
+    float aspect = self.bounds.size.width / self.bounds.size.height;
+    engine->capture([folder stringByAppendingPathComponent:filename], 3840, int(3840 / aspect));
+    ui.notice(@"Foto salva em Imagens › Yosemite");
+  } catch (...) {
+    ui.notice(@"Não foi possível salvar a foto");
+  }
+}
+- (void)action:(int)action {
+  auto &e = *engine;
+  auto &p = e.player;
+  auto &a = *sound;
+  running = true;
+  if (action >= Spot && action < Spot + stopCount) {
+    int i = action - Spot;
+    if (ui.page == 1) {
+      ui.selection = i;
+      ui.target = {spots[i].x, spots[i].z};
+    } else {
+      p.spawn(e.land, i);
+      lens = 1;
+      ui.page = 0;
+      ui.intro = 4;
+      ui.hasGoal = false;
+    }
+  } else
+    switch (action) {
+    case Cycle:
+      p.mount();
+      lens = 1;
+      ui.intro = 6;
+      ui.notice(p.cycling ? @"Bicicleta   ·   W pedala   ·   S ou espaço freia"
+                          : @"A pé   ·   Vire com o mouse");
+      break;
+    case Map:
+      [self unlock];
+      ui.open(ui.page == 1 ? 0 : 1);
+      break;
+    case Panel:
+      [self unlock];
+      ui.open(ui.page == 2 ? 0 : 2);
+      break;
+    case Close:
+      ui.page = 0;
+      ui.intro = 3;
+      break;
+    case Sound:
+      a.enabled = !a.enabled;
+      if (a.enabled && a.volume < .01)
+        a.volume = .5;
+      ui.notice(a.enabled ? @"Som ativado" : @"Som desligado");
+      break;
+    case More:
+    case Less:
+      a.volume = clamp(a.volume + (action == More ? .1f : -.1f), 0.f, 1.f);
+      a.enabled = a.volume > .01;
+      break;
+    case Bird:
+      a.birds = !a.birds;
+      if (!a.birds)
+        [a.thrush stop];
+      break;
+    case Lens:
+      lens = lens > 1 ? 1 : 3.5;
+      break;
+    case Climate:
+      e.weather = (e.weather + 1) % 3;
+      e.refresh = true;
+      ui.notice((@[ @"Dia claro", @"Entardecer", @"Neve" ])[e.weather]);
+      break;
+    case Quality:
+      e.quality = e.quality < 1.1 ? 1.24f : e.quality < 1.3 ? 1.5f : 1.f;
+      break;
+    case Camera:
+      if (!ui.page)
+        taking = true;
+      break;
+    case Fullscreen:
+      [self.window toggleFullScreen:nil];
+      break;
+    case Teleport:
+      if (ui.selection >= 0)
+        p.spawn(e.land, ui.selection);
+      else
+        p.warp(e.land, ui.target.x, ui.target.y, p.yaw / rad, 6);
+      lens = 1;
+      ui.page = 0;
+      ui.hasGoal = false;
+      ui.intro = 5;
+      break;
+    case Mark:
+      ui.hasGoal = ui.selection != -2;
+      ui.goal = ui.target;
+      ui.page = 0;
+      break;
+    case Guide:
+      ui.hidden = !ui.hidden;
+      break;
+    }
+  if (!testing) {
+    if (action == Sound || action == More || action == Less || action == Bird)
+      a.store();
+    if (action == Quality)
+      [NSUserDefaults.standardUserDefaults setFloat:e.quality forKey:@"park-scale"];
+  }
+  [hud setNeedsDisplay:YES];
+}
+- (void)mouseDown:(NSEvent *)ev {
+  running = true;
+  if (ui.locked)
+    return;
+  NSPoint p = [hud convertPoint:ev.locationInWindow fromView:nil];
+  if (!ui.hidden) {
+    for (auto hit : ui.hit)
+      if (NSPointInRect(p, hit.rect)) {
+        [self action:hit.action];
+        return;
+      }
+    if (ui.page == 1 && NSPointInRect(p, ui.atlas)) {
+      V2 safe = engine->land.safe((p.x - ui.atlas.origin.x) / ui.atlas.size.width * W,
+                                  (p.y - ui.atlas.origin.y) / ui.atlas.size.height * D);
+      ui.selection = -3;
+      ui.target = safe;
+      [hud setNeedsDisplay:YES];
+      return;
+    }
+  }
+  if (!ui.page)
+    [self lock];
+}
+- (void)look:(NSEvent *)ev {
+  auto &p = engine->player;
+  p.yaw += ev.deltaX * .00235f / p.zoom;
+  p.pitch = clamp(p.pitch - (float)ev.deltaY * .00235f / p.zoom, -1.48f, 1.48f);
+}
+- (void)mouseDragged:(NSEvent *)event {
+  if (!ui.page)
+    [self look:event];
+}
+- (void)mouseMoved:(NSEvent *)event {
+  if (ui.locked)
+    [self look:event];
+}
+- (void)rightMouseDown:(NSEvent *)event {
+  if (!ui.page)
+    [self action:Lens];
+}
+- (void)scrollWheel:(NSEvent *)event {
+  if (ui.page)
+    return;
+  lens =
+      clamp(lens * expf(event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? .007f : .085f)), 1.f, 5.f);
+}
+- (void)keyUp:(NSEvent *)event {
+  keys.erase(event.keyCode);
+}
+- (void)keyDown:(NSEvent *)event {
+  if (event.isARepeat)
+    return;
+  running = true;
+  unsigned short k = event.keyCode;
+  if (k == 53) {
+    if (ui.locked)
+      [self unlock];
+    else if (ui.page)
+      [self action:Close];
+    else
+      [self action:Panel];
+    return;
+  }
+  if (k == 46) {
+    [self action:Map];
+    return;
+  }
+  if (k == 3) {
+    [self action:Fullscreen];
+    return;
+  }
+  static const int numbers[] = {18, 19, 20, 21, 23, 22, 26, 28, 25};
+  for (int i = 0; i < stopCount; i++)
+    if (numbers[i] == k) {
+      [self action:Spot + i];
+      if (ui.page == 1)
+        [self action:Teleport];
+      return;
+    }
+  if (ui.page) {
+    if (k == 36 && ui.page == 1 && ui.selection != -1)
+      [self action:Teleport];
+    return;
+  }
+  keys.insert(k);
+  switch (k) {
+  case 15:
+    if (engine->player.cycling)
+      sound->ring();
+    break;
+  case 14:
+    [self action:Cycle];
+    break;
+  case 49:
+    engine->player.jump();
+    break;
+  case 11:
+    [self action:Lens];
+    break;
+  case 8:
+    [self action:Camera];
+    break;
+  case 17:
+    [self action:Climate];
+    break;
+  case 9:
+    [self action:Sound];
+    break;
+  case 4:
+    [self action:Guide];
+    break;
+  case 44:
+    [self action:Panel];
+    break;
+  }
+}
+- (void)drawInMTKView:(MTKView *)view {
+  if (!engine)
+    return;
+  double now = CACurrentMediaTime();
+  float dt = clamp(float(now - last), 0.f, .085f);
+  last = now;
+  auto &e = *engine;
+  auto &p = e.player;
+  if (!ui.page) {
+    auto down = [&](int code) -> float { return keys.count(code) ? 1 : 0; };
+    p.yaw += (down(124) - down(123)) * dt * 1.61f / p.zoom;
+    p.pitch = clamp(p.pitch + dt * 1.32f * (down(116) - down(121)), -1.48f, 1.48f);
+    p.zoom = lerp(p.zoom, lens, 1. - expf(-15 * dt));
+    p.move(e.land, dt, down(13) + down(126) - down(1) - down(125), down(2) - down(0),
+           NSEvent.modifierFlags & NSEventModifierFlagShift, down(49));
+    e.time += dt;
+    ui.intro -= dt;
+    ui.toast -= dt;
+    if (ui.hasGoal && simd_distance(ui.goal, V2{p.x, p.z}) < 6) {
+      ui.hasGoal = false;
+      ui.notice(@"Você chegou ao destino");
+    }
+  }
+  if (!testing && running && self.window.isKeyWindow)
+    sound->update(e, dt);
+  if (taking) {
+    taking = false;
+    [self save];
+  }
+  if (now - lastUI > .043) {
+    [hud setNeedsDisplay:YES];
+    lastUI = now;
+  }
+  id<CAMetalDrawable> drawable = view.currentDrawable;
+  if (drawable)
+    e.render(drawable.texture, drawable);
+}
+@end
+
+@interface App : NSObject <NSApplicationDelegate>
+@property(strong) NSWindow *window;
+@property(strong) ParkView *park;
+@end
+@implementation App
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
+  return YES;
+}
+- (void)applicationWillTerminate:(NSNotification *)note {
+  [self.park unlock];
+}
+- (void)menuAction:(NSMenuItem *)item {
+  [self.park action:(int)item.tag];
+}
+- (void)credits:(id)sender {
+  [self.park unlock];
+  [NSWorkspace.sharedWorkspace openURL:[NSBundle.mainBundle URLForResource:@"fontes" withExtension:@"txt"]];
+}
+- (void)applicationDidFinishLaunching:(NSNotification *)note {
+  NSMenu *bar = [NSMenu new];
+  NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Yosemite"];
+  NSMenuItem *heading = [bar addItemWithTitle:@"Yosemite" action:nil keyEquivalent:@""];
+  heading.submenu = menu;
+  [menu addItemWithTitle:@"Sobre Yosemite" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
+  [menu addItemWithTitle:@"Fontes e licenças…" action:@selector(credits:) keyEquivalent:@""].target = self;
+  [menu addItem:NSMenuItem.separatorItem];
+  [menu addItemWithTitle:@"Ocultar Yosemite" action:@selector(hide:) keyEquivalent:@"h"];
+  [menu addItemWithTitle:@"Sair do Yosemite" action:@selector(terminate:) keyEquivalent:@"q"];
+  auto game = [[NSMenu alloc] initWithTitle:@"Explorar"];
+  [bar addItemWithTitle:@"Explorar" action:nil keyEquivalent:@""].submenu = game;
+  NSArray *items = @[
+    @"Mapa", @"Ambiente", @"Binóculos", @"Tirar foto", @"Alternar som", @"Tela cheia", @"Controles e ajustes",
+    @"Montar ou desmontar da bicicleta"
+  ];
+  int commands[] = {Map, Climate, Lens, Camera, Sound, Fullscreen, Panel, Cycle};
+  for (int i = 0; i < int(items.count); i++) {
+    auto item = [game addItemWithTitle:items[i] action:@selector(menuAction:) keyEquivalent:@""];
+    item.tag = commands[i];
+    item.target = self;
+  }
+  NSApp.mainMenu = bar;
+  auto screen = NSScreen.mainScreen.visibleFrame;
+  NSRect rect = NSMakeRect(0, 0, testing ? 1200 : std::min(1730., screen.size.width * .92),
+                           testing ? 750 : std::min(990., screen.size.height * .90));
+  self.window =
+      [[NSWindow alloc] initWithContentRect:rect
+                                  styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                                            NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+                                    backing:NSBackingStoreBuffered
+                                      defer:NO];
+  self.window.title = @"Yosemite";
+  self.window.releasedWhenClosed = NO;
+  self.window.minSize = NSMakeSize(820, 565);
+  self.window.acceptsMouseMovedEvents = YES;
+  self.window.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
+  self.window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+  [self.window center];
+  auto device = MTLCreateSystemDefaultDevice();
+  try {
+    if (!device)
+      throw std::runtime_error("Metal indisponível");
+    self.park = [[ParkView alloc] initWithFrame:rect device:device];
+  } catch (const std::exception &e) {
+    if (testing) {
+      fprintf(stderr, "%s\n", e.what());
+      exit(1);
+    }
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"Não foi possível abrir o mundo 3D";
+    alert.informativeText = ns(e.what());
+    [alert runModal];
+    [NSApp terminate:nil];
+    return;
+  }
+  self.window.contentView = self.park;
+  self.window.delegate = self.park;
+  [self.window makeFirstResponder:self.park];
+  [self.window makeKeyAndOrderFront:nil];
+  if (!testing)
+    [NSApp activate];
+  if (testing)
+    [self performSelector:@selector(smoke) withObject:nil afterDelay:.8];
+}
+- (void)smoke {
+  auto view = self.park;
+  auto &e = *view->engine;
+  if (!view.currentDrawable || !view->sound->thrush || !view->sound->river || !view->sound->air)
+    exit(2);
+  if (view->ui.hit.size() < 6)
+    exit(8);
+  if (!view->sound->roar || !view->sound->bell || !view->sound->coast)
+    exit(11);
+  [view action:Bird];
+  [view action:Bird];
+  [view action:Quality];
+  if (e.quality < 1.4)
+    exit(9);
+  for (int action : {0, int(Map), int(Panel)}) {
+    if (action)
+      [view action:action];
+    [view->hud displayIfNeeded];
+    NSImage *image = [[NSImage alloc] initWithSize:view->hud.bounds.size];
+    [image lockFocusFlipped:YES];
+    view->ui.draw(e, *view->sound, view->hud.bounds.size.width, view->hud.bounds.size.height);
+    [image unlockFocus];
+    auto rep = [NSBitmapImageRep imageRepWithData:image.TIFFRepresentation];
+    [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+        writeToFile:[testDir stringByAppendingPathComponent:[NSString stringWithFormat:@"hud%d.png", action]]
+         atomically:YES];
+  }
+  [view action:Close];
+  [view action:Spot + 7];
+  [view action:Cycle];
+  if (!e.player.cycling)
+    exit(12);
+  for (int i = 0; i < 360; i++) {
+    e.scatter();
+    e.player.move(e.land, 1.f / 60, 1, 0, false);
+  }
+  if (e.player.ridden < 25)
+    exit(13);
+  for (int i = 0; i < 90; i++)
+    e.player.move(e.land, 1.f / 60, 0, 0, false, true);
+  if (e.player.velocity > .03)
+    exit(14);
+  [view action:Cycle];
+  [view action:Spot + 5];
+  for (int i = 0; i < 720; i++) {
+    e.scatter();
+    float x = e.player.x + 2.f;
+    float z = 10632.f - 17.f * smooth(18107, 18155, x);
+    e.player.yaw = atan2f(2, e.player.z - z);
+    e.player.move(e.land, 1.f / 60, 1, 0, true);
+    if (e.player.x >= 18171)
+      break;
+  }
+  printf("Mist Trail: %.1f m, %.1f m remaining\n", e.player.dist, e.player.range(8));
+  if (e.player.range(8) > 3)
+    exit(15);
+  [view action:Spot + 4];
+  [view action:Climate];
+  [view action:Lens];
+  if (e.player.nearest != 4 || e.weather != 1 || view->lens < 3)
+    exit(3);
+  e.capture([testDir stringByAppendingPathComponent:@"lake.jpg"], 1560, 920);
+  printf("Window, HUD, audio, map and travel ready\n");
+  [NSApp terminate:nil];
+}
+@end
+
+int main(int argc, char **argv) {
+  @autoreleasepool {
+    if (argc == 2 && strcmp(argv[1], "--film") == 0 && !isatty(fileno(stdout)))
+      return film(false, nil);
+    if (argc == 3 && strcmp(argv[1], "--storyboard") == 0)
+      return film(true, ns(argv[2]));
+    if (argc > 2 && strcmp(argv[1], "--test") == 0) {
+      testing = true;
+      testDir = ns(argv[2]);
+    }
+    if (argc == 2 && strcmp(argv[1], "--continuity") == 0) {
+      // Cross a cell boundary by two millimetres with wind and animation frozen.
+      // A large change flags a whole object swapping mesh, orientation or shading.
+      Engine e(MTLCreateSystemDefaultDevice(), NSBundle.mainBundle.resourcePath.UTF8String);
+      const int w = 1280, h = 720;
+      auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:finalFormat
+                                                                     width:w
+                                                                    height:h
+                                                                 mipmapped:NO];
+      desc.storageMode = MTLStorageModeShared;
+      desc.usage = MTLTextureUsageRenderTarget;
+      auto out = [e.gpu newTextureWithDescriptor:desc];
+      vector<uint8_t> a(w * h * 4), b(w * h * 4);
+      float worst = 0;
+      for (int i = 0; i < 12; i++)
+        @autoreleasepool {
+          float x = i < 8 ? 6605 + 10 * i : 15695 + (i - 8) * 10;
+          float z = i < 8 ? 11898 : 9473;
+          e.player.warp(e.land, x, z, i < 8 ? 55 + i * 9 : 90, i % 2 ? -20 : -5);
+          auto sample = [&](float offset, vector<uint8_t> &pixels) {
+            e.player.x = x + offset;
+            auto cmd = e.render(out);
+            [cmd waitUntilCompleted];
+            if (cmd.error)
+              fail(cmd.error.localizedDescription);
+            [out getBytes:pixels.data()
+                bytesPerRow:w * 4
+                 fromRegion:MTLRegionMake2D(0, 0, w, h)
+                mipmapLevel:0];
+          };
+          sample(-.001f, a);
+          int center = e.lastX;
+          sample(.001f, b);
+          if (center == e.lastX)
+            return 42;
+          int changed = 0;
+          for (int k = 0; k < w * h; k++)
+            if (abs(int(a[4 * k + 1]) - int(b[4 * k + 1])) > 40)
+              changed++;
+          worst = std::max(worst, 100.f * changed / (w * h));
+        }
+      printf("12 cell crossings, max %.3f%% pixels with green-channel change >40/255\n", worst);
+      return worst > 2.f ? 43 : 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "--benchmark") == 0) {
+      Engine e(MTLCreateSystemDefaultDevice(), NSBundle.mainBundle.resourcePath.UTF8String);
+      for (int i : {0, 1, 2, 4, 6}) {
+        e.player.spawn(e.land, i);
+        Texture color = e.target(2560, 1080, finalFormat);
+        double gpu = 0, total = 0;
+        int n = 0;
+        for (int j = 0; j < 126; j++)
+          @autoreleasepool {
+            double start = CACurrentMediaTime();
+            e.time += 1. / 60;
+            e.player.move(e.land, 1.f / 60, 1, 0, true);
+            Command cmd = e.render(color);
+            [cmd waitUntilCompleted];
+            if (cmd.error) {
+              NSLog(@"%@", cmd.error);
+              return 7;
+            }
+            if (j > 5) {
+              gpu += cmd.GPUEndTime - cmd.GPUStartTime;
+              total += CACurrentMediaTime() - start;
+              n++;
+            }
+          }
+        printf("%s  GPU %.2f ms, loop %.2f ms (offscreen)\n", spots[i].label, gpu * 1000 / n,
+               total * 1000 / n);
+      }
+      return 0;
+    }
+    if (argc > 2 && strcmp(argv[1], "--render") == 0) {
+      Engine e(MTLCreateSystemDefaultDevice(), NSBundle.mainBundle.resourcePath.UTF8String);
+      std::string dest = argv[2];
+      for (int i = 0; i < stopCount; i++)
+        @autoreleasepool {
+          e.player.spawn(e.land, i);
+          e.capture(ns(dest + "/place" + std::to_string(i) + ".jpg"), 1920, 1080);
+        }
+      e.player.warp(e.land, 15628, 9473, 90, -9);
+      e.capture(ns(dest + "/road.jpg"), 1600, 900);
+      e.player.spawn(e.land, 7);
+      e.player.mount();
+      e.player.pitch = -.11;
+      e.capture(ns(dest + "/bike.jpg"), 1920, 1080);
+      e.weather = 1;
+      e.refresh = true;
+      e.player.yaw = 56 * rad;
+      e.capture(ns(dest + "/camp.jpg"), 1920, 1080);
+      e.weather = 2;
+      e.refresh = true;
+      e.player.spawn(e.land, 6);
+      e.capture(ns(dest + "/winter.jpg"), 1520, 900);
+      e.weather = 1;
+      e.refresh = true;
+      e.capture(ns(dest + "/evening.jpg"), 1520, 900);
+      e.weather = 0;
+      e.refresh = true;
+      e.player.spawn(e.land, 0);
+      e.player.jump();
+      for (int i = 0; i < 1200; i++) {
+        e.scatter();
+        e.player.move(e.land, 1.f / 60, 1, 0, true);
+        e.time += 1. / 60;
+        if (i == 10 && e.player.grounded)
+          return 5;
+      }
+      printf("Free movement %.2fm\n", e.player.dist);
+      if (e.player.dist < 60)
+        return 6;
+      e.capture(ns(dest + "/woods.jpg"), 1560, 900);
+      e.player.pitch = -.54;
+      e.capture(ns(dest + "/ground.jpg"), 1600, 900);
+      return 0;
+    }
+    auto app = [NSApplication sharedApplication];
+    App *delegate = [App new];
+    app.delegate = delegate;
+    [app setActivationPolicy:testing ? NSApplicationActivationPolicyAccessory
+                                     : NSApplicationActivationPolicyRegular];
+    [app run];
+    return 0;
+  }
+}

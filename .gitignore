@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.DS_Store
+*.local
+Yosemite.html
+
+Yosemite.app/
+.park-*/
+
+native/Land/granite.bin
+*.app/
+capturas/Yosemite-Simulator.mp4

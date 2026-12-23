@@ -1,0 +1,79 @@
+{
+  "tunnel": {
+    "title": "Yosemite Valley from Tunnel View.jpg",
+    "author": "Nitesh Aggerwal",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "url": "https://commons.wikimedia.org/wiki/File:Yosemite_Valley_from_Tunnel_View.jpg"
+  },
+  "tunnel-dusk": {
+    "title": "Tunnel View 2, Yosemite Valley, Yosemite NP - Diliff.jpg",
+    "author": "David Iliff",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "url": "https://commons.wikimedia.org/wiki/File:Tunnel_View_2,_Yosemite_Valley,_Yosemite_NP_-_Diliff.jpg"
+  },
+  "tunnel-snow": {
+    "title": "Tunnel View, Yosemite, on a snowy morning (13554962825).jpg",
+    "author": "Robbie Shade",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+    "url": "https://commons.wikimedia.org/wiki/File:Tunnel_View,_Yosemite,_on_a_snowy_morning_(13554962825).jpg"
+  },
+  "valley": {
+    "title": "Yosemite National Park, Valley View, 2024-07 CN-03.jpg",
+    "author": "Steffen Schmitz",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "url": "https://commons.wikimedia.org/wiki/File:Yosemite_National_Park,_Valley_View,_2024-07_CN-03.jpg"
+  },
+  "valley-snow": {
+    "title": "Foggy Retreat, Yosemite National Park - Flickr - Sarath.kuchi.jpg",
+    "author": "Sarath Kuchi",
+    "license": "CC BY-SA 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0",
+    "url": "https://commons.wikimedia.org/wiki/File:Foggy_Retreat,_Yosemite_National_Park_-_Flickr_-_Sarath.kuchi.jpg"
+  },
+  "capitan": {
+    "title": "Yosemite Valley - El Capitan from the medows - 1.jpg",
+    "author": "Jarek Tuszyński",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0",
+    "url": "https://commons.wikimedia.org/wiki/File:Yosemite_Valley_-_El_Capitan_from_the_medows_-_1.jpg"
+  },
+  "falls": {
+    "title": "Waterfall in yosemite (Unsplash).jpg",
+    "author": "Quentin Dr",
+    "license": "CC0",
+    "licenseUrl": "http://creativecommons.org/publicdomain/zero/1.0/deed.en",
+    "url": "https://commons.wikimedia.org/wiki/File:Waterfall_in_yosemite_(Unsplash).jpg"
+  },
+  "mirror": {
+    "title": "Symmetry in Yosemite (Unsplash).jpg",
+    "author": "Quentin Dr",
+    "license": "CC0",
+    "licenseUrl": "http://creativecommons.org/publicdomain/zero/1.0/deed.en",
+    "url": "https://commons.wikimedia.org/wiki/File:Symmetry_in_Yosemite_(Unsplash).jpg"
+  },
+  "mirror-snow": {
+    "title": "Mirror Lake relection, Yosemite.jpg",
+    "author": "Mike Baird",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+    "url": "https://commons.wikimedia.org/wiki/File:Mirror_Lake_relection,_Yosemite.jpg"
+  },
+  "vernal": {
+    "title": "Vernal Falls, Yosemite (42561028684).jpg",
+    "author": "Pedro Szekely",
+    "license": "CC BY-SA 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0",
+    "url": "https://commons.wikimedia.org/wiki/File:Vernal_Falls,_Yosemite_(42561028684).jpg"
+  },
+  "glacier": {
+    "title": "Half Dome with Eastern Yosemite Valley (50MP).jpg",
+    "author": "Thomas Wolf, www.foto-tw.de",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "url": "https://commons.wikimedia.org/wiki/File:Half_Dome_with_Eastern_Yosemite_Valley_(50MP).jpg"
+  }
+}

@@ -1,0 +1,712 @@
+#pragma once
+#import <Cocoa/Cocoa.h>
+#import <MetalKit/MetalKit.h>
+#import <ImageIO/ImageIO.h>
+#include "Details.hpp"
+#include <map>
+#include <memory>
+
+using Texture = id<MTLTexture>;
+using Buffer = id<MTLBuffer>;
+using Pipeline = id<MTLRenderPipelineState>;
+using Encoder = id<MTLRenderCommandEncoder>;
+using Command = id<MTLCommandBuffer>;
+using Depth = id<MTLDepthStencilState>;
+constexpr auto hdr = MTLPixelFormatRGBA16Float;
+constexpr auto finalFormat = MTLPixelFormatBGRA8Unorm_sRGB;
+constexpr auto zformat = MTLPixelFormatDepth32Float;
+struct Frame {
+  V4 eye, forward, right, up, light, haze, sun, photo, exposure, params, shadowX, shadowY, shadowZ, anchor;
+};
+inline NSString *ns(const std::string &s) { return [NSString stringWithUTF8String:s.c_str()]; }
+inline void fail(NSString *error) { throw std::runtime_error(error.UTF8String); }
+struct Bitmap {
+  size_t w, h;
+  vector<uint8_t> pixels;
+  Bitmap(const std::string &path) {
+    auto src = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:ns(path)], nil);
+    if (!src)
+      throw std::runtime_error(path);
+    CGImageRef im = CGImageSourceCreateImageAtIndex(src, 0, nil);
+    CFRelease(src);
+    if (!im)
+      throw std::runtime_error(path);
+    w = CGImageGetWidth(im);
+    h = CGImageGetHeight(im);
+    pixels.resize(w * h * 4);
+    auto space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    auto ctx = CGBitmapContextCreate(pixels.data(), w, h, 8, w * 4, space,
+                                     (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), im);
+    CGContextRelease(ctx);
+    CGColorSpaceRelease(space);
+    CGImageRelease(im);
+  }
+};
+struct Batch {
+  Buffer buf = nil;
+  int count = 0;
+};
+struct Engine {
+  std::string dir;
+  Land land;
+  Walker player;
+  id<MTLDevice> gpu;
+  id<MTLCommandQueue> queue;
+  id<MTLLibrary> lib;
+  Pipeline terrain, plant, shadePlant, sky, water, stream, post;
+  Depth less, greater, readZ, always;
+  Texture tex[31] = {}, skies[3] = {}, photos[7] = {}, reflectionZ = nil;
+  Buffer grid = nil, indices = nil, forest = nil, cascades = nil;
+  int ixCount = 0, waterCount = 0, dropCount = 0;
+  Pipeline detail, detailShadow, mist;
+  Batch village, bike;
+  Batch local[10], model[4];
+  int lastX = -999, lastZ = -999, weather = 0;
+  double time = 0;
+  float quality = 1.24f;
+  V3 lightCenter{};
+  bool refresh = true;
+  vector<Cell> visible;
+  Engine(id<MTLDevice> device, const std::string &resources) : dir(resources), land(resources), gpu(device) {
+    queue = [gpu newCommandQueue];
+    NSError *e = nil;
+    auto text =
+        [NSString stringWithContentsOfFile:ns(dir + "/Park.metal") encoding:NSUTF8StringEncoding error:&e];
+    if (!text)
+      fail(e.localizedDescription);
+    lib = [gpu newLibraryWithSource:text options:nil error:&e];
+    if (!lib)
+      fail(e.localizedDescription);
+    terrain = pipeline(@"landVertex", @"landFragment");
+    sky = pipeline(@"fullscreen", @"skyFragment");
+    plant = pipeline(@"foliageVertex", @"foliageFragment");
+    shadePlant = pipeline(@"foliageVertex", @"shadowFragment", MTLPixelFormatInvalid);
+    water = pipeline(@"landVertex", @"waterFragment");
+    stream = pipeline(@"streamVertex", @"streamFragment", hdr, true);
+    post = pipeline(@"fullscreen", @"finish", finalFormat);
+    less = depth(MTLCompareFunctionLess, true);
+    greater = depth(MTLCompareFunctionGreater, true);
+    readZ = depth(MTLCompareFunctionGreaterEqual, false);
+    always = depth(MTLCompareFunctionAlways, false);
+    tex[0] = data(NX, NZ, MTLPixelFormatR16Unorm, land.heights.data(), 2);
+    tex[1] = data(NX, NZ, MTLPixelFormatRG8Unorm, land.lines.data(), 2);
+    tex[15] = data(1301, 7, MTLPixelFormatRGBA32Float,
+                   loadData<V4>(dir + "/Land/calibration.bin", 1301 * 7).data(), 16);
+    {
+      Bitmap image(dir + "/map/valley.webp");
+      tex[2] = upload(image, false);
+      land.plant(image.pixels.data(), image.w, image.h);
+    }
+    tex[25] = load("Land/earth");
+    tex[26] = load("Land/earthNormal", true);
+    tex[27] = load("Land/litter");
+    tex[28] = load("Land/barkNormal", true);
+    tex[29] = load("Land/wood");
+    tex[3] = load("Land/occlusion", true);
+    const char *names[] = {"field", "path", "cliff", "rock",   "pine",     "lichen", "fir0",
+                           "fir1",  "twig", "day",   "sunset", "overcast", "grass"};
+    for (int i = 0; i < 13; i++) {
+      auto t = i == 4 ? load("Land/trunk") : load(std::string("trail/") + names[i]);
+      if (i < 9)
+        tex[4 + i] = t;
+      else if (i < 12)
+        skies[i - 9] = t;
+      else
+        tex[20] = t;
+    }
+    const char *meshes[] = {"graniteRock", "fern", "grass", "sapling"};
+    for (int i = 0; i < 4; i++) {
+      auto name = std::string("Land/") + meshes[i];
+      tex[i == 3 ? 30 : 21 + i] = load(name);
+      auto v = loadData<V4>(dir + "/" + name + ".mesh");
+      model[i] = {buffer(v), int(v.size() / 2)};
+    }
+    tex[16] = target(3072, 3072, zformat);
+    auto names2 =
+        std::array<const char *, 7>{"tunnel", "valley", "capitan", "falls", "mirror", "vernal", "glacier"};
+    for (int i = 0; i < 7; i++)
+      photos[i] = load(std::string("images/") + names2[i]);
+    mist = pipeline(@"mistVertex", @"mistFragment", hdr, true);
+    detail = pipeline(@"detailVertex", @"detailFragment");
+    detailShadow = pipeline(@"detailVertex", @"detailDepth", MTLPixelFormatInvalid);
+    Details houses, rider;
+    houses.village(land);
+    rider.bike();
+    village = {buffer(houses.vertices), int(houses.vertices.size())};
+    bike = {buffer(rider.vertices), int(rider.vertices.size())};
+    makeGrid();
+    makeDrops();
+    forest = buffer(land.trees);
+    player.spawn(land, 0);
+    fprintf(stderr, "Metal %s · %zu trees · %d terrain triangles\n", gpu.name.UTF8String, land.trees.size(),
+            ixCount / 3);
+  }
+  Pipeline pipeline(NSString *v, NSString *p, MTLPixelFormat color = hdr, bool blend = false) {
+    MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
+    d.vertexFunction = [lib newFunctionWithName:v];
+    d.fragmentFunction = [lib newFunctionWithName:p];
+    d.colorAttachments[0].pixelFormat = color;
+    if (color != finalFormat)
+      d.depthAttachmentPixelFormat = zformat;
+    if (blend) {
+      auto a = d.colorAttachments[0];
+      a.blendingEnabled = YES;
+      a.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+      a.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    }
+    NSError *e = nil;
+    auto result = [gpu newRenderPipelineStateWithDescriptor:d error:&e];
+    if (!result)
+      fail(e.localizedDescription);
+    return result;
+  }
+  Depth depth(MTLCompareFunction fn, bool write) {
+    auto d = [MTLDepthStencilDescriptor new];
+    d.depthCompareFunction = fn;
+    d.depthWriteEnabled = write;
+    return [gpu newDepthStencilStateWithDescriptor:d];
+  }
+  template <class T> Buffer buffer(vector<T> const &v) {
+    if (!v.size())
+      return nil;
+    return [gpu newBufferWithBytes:v.data() length:v.size() * sizeof(T) options:MTLResourceStorageModeShared];
+  }
+  Texture data(size_t w, size_t h, MTLPixelFormat fmt, const void *bytes, int stride, bool mip = false) {
+    auto d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:fmt width:w height:h mipmapped:mip];
+    d.usage = MTLTextureUsageShaderRead;
+    d.storageMode = MTLStorageModeShared;
+    auto t = [gpu newTextureWithDescriptor:d];
+    if (!t)
+      throw std::runtime_error("Texture allocation");
+    [t replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:bytes bytesPerRow:w * stride];
+    if (mip) {
+      Command cmd = [queue commandBuffer];
+      auto b = [cmd blitCommandEncoder];
+      [b generateMipmapsForTexture:t];
+      [b endEncoding];
+      [cmd commit];
+    }
+    return t;
+  }
+  Texture upload(Bitmap &im, bool linear) {
+    return data(im.w, im.h, linear ? MTLPixelFormatRGBA8Unorm : MTLPixelFormatRGBA8Unorm_sRGB,
+                im.pixels.data(), 4, true);
+  }
+  Texture load(std::string name, bool linear = false) {
+    Bitmap im(dir + "/" + name + ".webp");
+    if (name.find("fir") != std::string::npos || name.find("twig") != std::string::npos ||
+        name == "Land/fern" || name == "Land/grass" || name == "Land/sapling") {
+      for (size_t i = 0; i < im.pixels.size(); i += 4) {
+        int a = im.pixels[i + 3];
+        if (!a) {
+          im.pixels[i] = 57;
+          im.pixels[i + 1] = 68;
+          im.pixels[i + 2] = 38;
+          continue;
+        }
+        for (int j = 0; j < 3; j++)
+          im.pixels[i + j] = std::min(255, int(im.pixels[i + j]) * 255 / a);
+      }
+    }
+    return upload(im, linear);
+  }
+  Texture target(int w, int h, MTLPixelFormat fmt) {
+    auto d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:fmt width:w height:h mipmapped:NO];
+    d.storageMode = MTLStorageModePrivate;
+    d.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+    return [gpu newTextureWithDescriptor:d];
+  }
+  void makeGrid() {
+    // Snapped concentric meshes. Odd edge vertices collapse to the next ring.
+    constexpr int n = 188, side = n * 2 + 1;
+    vector<V4> vertices;
+    vector<uint32_t> ids;
+    for (float step = .5; step <= 128; step *= 2) {
+      int start = vertices.size();
+      for (int j = -n; j <= n; j++)
+        for (int i = -n; i <= n; i++) {
+          int radius = std::max(abs(i), abs(j));
+          float mix = step == .5 ? 0 : 1 - smooth(n / 2, n / 2 + 4, radius);
+          vertices.push_back(
+              V4{float(abs(j) == n ? i - i % 2 : i), float(abs(i) == n ? j - j % 2 : j), step, mix});
+          if (i == n || j == n || (step > .5 && i >= -n / 2 && i < n / 2 && j >= -n / 2 && j < n / 2))
+            continue;
+          uint32_t k = start + (j + n) * side + i + n;
+          ids.insert(ids.end(), {k, k + side, k + 1, k + 1, k + side, k + side + 1});
+        }
+      if (step <= 4)
+        waterCount = ids.size();
+    }
+    grid = buffer(vertices);
+    indices = buffer(ids);
+    ixCount = ids.size();
+  }
+  void makeDrops() {
+    struct Drop {
+      V4 pos, uv;
+    };
+    vector<Drop> v;
+    for (auto &fall : falls) {
+      float x = fall[0], z = fall[1], tx = fall[2], tz = fall[3], w = fall[4];
+      float h = land.y(x, z), b = land.y(tx, tz), len = hypotf(tx - x, tz - z);
+      for (int layer = 0; layer < 3; layer++)
+        for (int j = 0; j < 112; j++)
+          for (int k = 0; k < 6; k++) {
+            float u = k == 0 || k == 1 || k == 4 ? 0 : 1, t = (j + (k == 1 || k == 4 || k == 5)) / 112.f;
+            float s = sqrtf(t), dx = lerp(x, tx, s), dz = lerp(z, tz, s), width = (u - .5f) * w * (2 + 2 * t);
+            float y = std::max(lerp(h, b, t), land.y(dx, dz) + 1);
+            dx += (tx - x) * s * layer * .052f;
+            dz += (tz - z) * s * layer * .052f;
+            width *= 1 + .22f * layer;
+            v.push_back(
+                {{dx + width * (tz - z) / len, y, dz - width * (tx - x) / len, 1}, {u, t, float(layer), 0}});
+          }
+    }
+    cascades = buffer(v);
+    dropCount = v.size();
+  }
+  void scatter() {
+    int cx = roundf(player.x / 10) * 10, cz = roundf(player.z / 10) * 10;
+    if (cx == lastX && cz == lastZ)
+      return;
+    lastX = cx;
+    lastZ = cz;
+    refresh = true;
+    lightCenter = {float(cx), player.y, float(cz)};
+    vector<Instance> v[10];
+    land.solid.clear();
+    vector<uint8_t> shade(1024 * 1024);
+    auto dab = [&](float x, float z, float radius, float amount) {
+      const int ix = 512 + roundf((x - cx) * 2), iz = 512 + roundf((z - cz) * 2);
+      int r = ceilf(radius * 2);
+      if (r == 0 || ix - r < 0 || ix + r >= 1024 || iz - r < 0 || iz + r >= 1024)
+        return;
+      for (int u = -r; u <= r; u++)
+        for (int v = -r; v <= r; v++) {
+          float w = 1.f - float(u * u + v * v) / (r * r);
+          if (w > 0) {
+            auto &o = shade[(iz + v) * 1024 + ix + u];
+            o = std::min(255.f, o + w * w * amount);
+          }
+        }
+    };
+    visible.clear();
+    for (auto cell : land.cells) {
+      float d = hypotf(cell.x - cx, cell.z - cz);
+      if (d > 7800)
+        continue;
+      visible.push_back(cell);
+      if (d > 420)
+        continue;
+      for (int k = cell.first; k < cell.first + cell.n; k++) {
+        auto &tree = land.trees[k];
+        float x = tree.pos.x, z = tree.pos.z, y = tree.pos.y, h = tree.pos.w;
+        float range = hypotf(x - cx, z - cz);
+        if (range <= 248) {
+          dab(x, z, h * .29f, 120);
+          dab(x + h * .32f, z - h * .23f, h * .32f, 82);
+        }
+        if (range > 149)
+          continue;
+        v[1].push_back(tree);
+        if (range > 65)
+          continue;
+        land.solid.push_back({x, z, h * (.012f + .008f * tree.info.z)});
+        // Tapered, terrain-following roots. All randomness belongs to the tree.
+        if (h > 9 && range < 53) {
+          float r = h * (.0116f + .008f * tree.info.z);
+          for (int j = 0; j < 7; j++) {
+            float az = tree.info.x + j * .8976f, length = r * (2.3 + 2.5 * hash(k, j, 48));
+            V3 first = {x, y + .28f * r, z};
+            for (int segment = 0; segment < 3; segment++) {
+              float t = (segment + 1) / 3.f;
+              float u = x + length * t * cosf(az), w = z + length * t * sinf(az);
+              V3 last = {u, land.y(u, w) - r * .12f * t, w};
+              v[8].push_back({vec(first, r * (.56f - .16f * segment)), vec(last, .64f - .15f * segment)});
+              first = last;
+              az += .37f * (hash(k, j, segment) - .5f);
+            }
+          }
+        }
+        float start = .12f + tree.info.w * .32f;
+        for (int b = 0; b < 90; b++) {
+          float u = b / 90.f, height = lerp(start, .99f, u);
+          float length = h * (.08 + .11 * hash(k, b, 1)) * sqrtf(1 - u);
+          float a = b * 2.4f + tree.info.x;
+          for (int j = 0; j < 4; j++) {
+            float s = j * .22f, r = length * (1.04f - s * .5f);
+            v[4].push_back(
+                {{x + s * length * cosf(a), y + height * h - s * .08f * length, z + s * length * sinf(a), r},
+                 {a + (.33f - .66f * (j % 2)) * s, -.48f + .66f * hash(b, k, 6) + u * .23f, tree.info.z,
+                  .72f + .58f * hash(k, b, 10)}});
+          }
+        }
+      }
+    }
+    for (int i = cx - 90; i < cx + 90; i += 2)
+      for (int j = cz - 90; j < cz + 90; j += 2) {
+        float x = i + hash(i, j) * 2, z = j + hash(i, j, 4) * 2;
+        auto g = land.sample(x, z);
+        float d = hypotf(x - cx, z - cz);
+        if (d > 90 || built(x, z))
+          continue;
+        float rocky = noise(x * .074, z * .074);
+        bool bank = g.wet > .015f;
+        if (!bank && hash(i, j, 26) > .12 + .34 * rocky)
+          continue;
+        if (g.path > .32f || land.grade(x, z) > 1.4)
+          continue;
+        float size = (.07 + powf(hash(i, j, 6), 4) * (bank ? 1.35 : .17 + 1.36 * smooth(.38, .88, rocky))) *
+                     (1 - .86f * g.path);
+        // Broken granite in the rapids downstream of the plunge pool.
+        float rapids = (1 - smooth(59, 97, hypotf(x - 18153, z - 10631))) * smooth(0, .55f, g.wet);
+        size += rapids * powf(hash(i, j, 19), 7) * 3.45f;
+        for (auto &s : spots)
+          if (hypotf(x - s.x, z - s.z) < 2.6f)
+            size *= .27f;
+        float h = .44 + .58 * hash(i, j, 2);
+        if (size > .18)
+          dab(x, z, size * 1.68f, 157);
+        v[size > .35 ? 5 : 2].push_back(
+            {{x, g.h - .25f * size, z, size},
+             {hash(i, j, 13) * 6.28f, h, .63f + .53f * hash(i, j, 9), hash(i, j, 30)}});
+        if (size * h > .53 && d < 38)
+          land.solid.push_back({x, z, .88f * size});
+      }
+    for (int i = cx - 52; i < cx + 52; i++)
+      for (int j = cz - 52; j < cz + 52; j++) {
+        float d = hypotf(i - cx, j - cz);
+        if (d > 51 || built(i, j) || land.grade(i, j) > .75f)
+          continue;
+        float tuft = noise(i * .169f, j * .169f), gold = noise(i * .069f, j * .069f);
+        // Wood on the forest floor follows the local slope, kept clear of paths.
+        if (d < 49 && hash(i, j, 800) < .061f &&
+            shade[(512 + (j - cz) * 2) * 1024 + 512 + (i - cx) * 2] > 25) {
+          float a = hash(i, j, 801) * 6.283f;
+          float scale = hash(i, j, 802), len = .26f + scale * .61f + powf(scale, 12) * 3.8f;
+          float r = .014f + .018f * scale + powf(scale, 16) * .177;
+          float u = i + cosf(a) * len, w = j + sinf(a) * len;
+          auto a0 = land.sample(i, j), a1 = land.sample(u, w);
+          if (std::max({a0.wet, a1.wet, a0.path, a1.path}) < .15f && fabsf(a0.h - a1.h) < len * .54f) {
+            v[8].push_back({{float(i), a0.h + .54f * r, float(j), r}, {u, a1.h + .42f * r, w, .67f}});
+            if (r > .115f)
+              dab(i, j, len * .54f, 118);
+          }
+        }
+        if (d < 48) {
+          float x = i + hash(i, j, 90), z = j + hash(i, j, 63);
+          auto g = land.sample(x, z);
+          float group = noise(x * .33f, z * .33f);
+          float cover = shade[(512 + (j - cz) * 2) * 1024 + 512 + (i - cx) * 2] / 255.f;
+          if (g.wet < .10 && g.path < .1 && g.h < 2430 && cover > .09 && hash(i, j, 620) < .028f &&
+              group > .35f && !built(x, z)) {
+            float sap = .69f + 1.97f * hash(i, j, 548);
+            v[9].push_back({{x, g.h - .083f, z, sap}, {hash(i, j, 365) * 6.283f, group, tuft, gold}});
+          }
+          if (g.h < 2090 && g.path < .32f && g.wet < .32f && group > .31) {
+            bool fern = group > .56 && hash(i, j, 34) < .32 + .53 * cover && g.wet < .14;
+            float size = fern ? .89f + hash(i, j, 37) * 1.5f : .84f + tuft * 1.28f;
+            v[fern ? 6 : 7].push_back(
+                {{x, g.h - .044f, z, size}, {hash(i, j, 92) * 6.28f, group, tuft, gold}});
+          }
+        }
+        int count = d < 31 ? 16 : 6;
+        for (int b = 0; b < count; b++) {
+          float x = i + hash(i, j, 3 * b + 5), z = j + hash(i, j, 4 * b + 2);
+          auto g = land.sample(x, z);
+          if (g.path > .43 || g.wet > .29 || g.h > 2600)
+            continue;
+          float h = (.085f + .47f * tuft) * (.46f + .74f * hash(i, j, b + 10));
+          if (g.h > 1920 || shade[(512 + (j - cz) * 2) * 1024 + 512 + (i - cx) * 2] > 99)
+            h *= .65f;
+          for (int n = 0; n < 6; n++) {
+            int r = b * 7 + n;
+            float a = hash(i, j, r + 66) * 6.28f;
+            v[3].push_back({{x + .12f * cosf(a), g.h - .026f, z + .12f * sinf(a),
+                             h * (.53f + .64f * hash(i, j, r + 43))},
+                            {a, .12f + .66f * hash(j, i, r), .83f * gold + .16f * hash(i, j, r + 13),
+                             hash(i, j, r + 81) + (b >= 6 ? 1.f : 0.f)}});
+          }
+        }
+      }
+    tex[24] = data(1024, 1024, MTLPixelFormatR8Unorm, shade.data(), 1);
+    for (int i = 1; i < 10; i++)
+      local[i] = {buffer(v[i]), (int)v[i].size()};
+  }
+
+  Frame frame(int width, int height) {
+    bool dusk = weather == 1, snow = weather == 2;
+    float az = (dusk ? 276 : 232) * rad, alt = (dusk ? 9 : 43) * rad;
+    V3 sun = {cosf(alt) * sinf(az), sinf(alt), -cosf(alt) * cosf(az)};
+    V3 sunX = simd_normalize(simd_cross(sun, V3{0, 1, 0}));
+    V3 sunY = simd_cross(sunX, sun);
+    V3 front = {sinf(player.yaw) * cosf(player.pitch), sinf(player.pitch),
+                -cosf(player.yaw) * cosf(player.pitch)};
+    V3 right = {cosf(player.yaw), 0, sinf(player.yaw)};
+    V3 up = simd_cross(right, front);
+    if (player.cycling) {
+      auto side = right;
+      right = side * cosf(player.roll) - up * sinf(player.roll);
+      up = up * cosf(player.roll) + side * sinf(player.roll);
+    }
+    auto &a = spots[player.nearest];
+    float aspect = width / (float)height;
+    float focal = player.zoom / tanf(clamp(46.f / aspect + 2.7f, 22.f, 40.f) * rad);
+    float cutoff[] = {.816, .506, .607, .59, .474, 0, .954, 0, 0};
+    Frame f = {};
+    auto s = land.sample(player.x, player.z);
+    float plane = s.h + s.wet * 1.26 - .49;
+    bool reflection = false;
+    if (player.pitch < .67f) {
+      float best = 48;
+      for (float dist = 0; dist <= 40; dist += 2) {
+        for (int j = -3; j <= 3; j++) {
+          float theta = player.yaw + j * .28f;
+          auto channel = land.sample(player.x + sinf(theta) * dist, player.z - cosf(theta) * dist);
+          if (channel.wet > .50 && dist < best) {
+            reflection = true;
+            best = dist;
+            plane = channel.water;
+          }
+        }
+      }
+    }
+    f.eye = vec(player.eye(), time);
+    float gap = 10000;
+    for (int j = 0; j < stopCount; j++)
+      if (j != player.nearest)
+        gap = std::min(gap, player.range(j) - player.range(player.nearest));
+    f.forward = vec(front, smooth(0, 390, gap));
+    f.right = vec(right, focal / aspect);
+    f.up = vec(up, focal);
+    f.light = vec(sun, az);
+    f.sun = snow ? V4{.13, .135, .14, 1} : dusk ? V4{1.34, .65, .29, 1} : V4{1.10, 1.012, .86, 1};
+    f.haze = snow   ? V4{.53, .60, .69, .00027}
+             : dusk ? V4{.53, .36, .33, .000115}
+                    : V4{.42, .55, .71, .000061};
+    f.photo = {a.x, land.y(a.x, a.z) + 1.69f, a.z, a.anchor * rad};
+    f.exposure = {snow ? 1.53f : dusk ? .74f : 1.05f, float(dusk), float(snow), float(player.nearest)};
+    f.params = {0, plane, 0, cutoff[player.nearest]};
+    f.shadowX = vec(sunX / 84);
+    f.shadowY = vec(sunY / 84);
+    f.shadowZ = vec(-sun / 368);
+    f.anchor = vec(lightCenter, reflection ? 1 : 0);
+    return f;
+  }
+  Encoder begin(Command cmd, Texture color, Texture z, bool shadow = false) {
+    auto d = [MTLRenderPassDescriptor renderPassDescriptor];
+    if (color) {
+      auto c = d.colorAttachments[0];
+      c.texture = color;
+      c.loadAction = MTLLoadActionClear;
+      c.storeAction = MTLStoreActionStore;
+      c.clearColor = MTLClearColorMake(.09, .18, .22, 1);
+    }
+    if (z) {
+      auto a = d.depthAttachment;
+      a.texture = z;
+      a.loadAction = MTLLoadActionClear;
+      a.clearDepth = shadow ? 1 : 0;
+      a.storeAction = MTLStoreActionStore;
+    }
+    return [cmd renderCommandEncoderWithDescriptor:d];
+  }
+  void constants(Encoder enc, Frame &f) {
+    [enc setVertexBytes:&f length:sizeof(f) atIndex:0];
+    [enc setFragmentBytes:&f length:sizeof(f) atIndex:0];
+  }
+  void terrainDraw(Encoder enc, bool wet) {
+    [enc setRenderPipelineState:wet ? water : terrain];
+    [enc setVertexBuffer:grid offset:0 atIndex:1];
+    [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+                    indexCount:wet ? waterCount : ixCount
+                     indexType:MTLIndexTypeUInt32
+                   indexBuffer:indices
+             indexBufferOffset:0];
+  }
+  void scene(Command cmd, Frame f, Texture color, Texture depth, int pass) {
+    auto enc = begin(cmd, color, depth, pass == 2);
+    f.params.x = pass;
+    if (pass == 1) {
+      f.eye.y = 2 * f.params.y - f.eye.y;
+      f.forward.y *= -1;
+      f.up.y *= -1;
+    }
+    constants(enc, f);
+    for (int i = 0; i <= 30; i++)
+      if (i < 16 || i >= 20 || (i == 16 && pass != 2) || (i == 17 && pass == 0)) {
+        if (i < 2)
+          [enc setVertexTexture:tex[i] atIndex:i];
+        [enc setFragmentTexture:tex[i] atIndex:i];
+      }
+    if (pass != 2) {
+      [enc setRenderPipelineState:sky];
+      [enc setDepthStencilState:always];
+      [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+      [enc setDepthStencilState:greater];
+      terrainDraw(enc, false);
+    } else
+      [enc setDepthStencilState:less];
+    [enc setRenderPipelineState:pass == 2 ? shadePlant : plant];
+    uint32_t kind = 0;
+    [enc setVertexBytes:&kind length:4 atIndex:2];
+    [enc setFragmentBytes:&kind length:4 atIndex:2];
+    [enc setVertexBuffer:model[0].buf offset:0 atIndex:3];
+    [enc setVertexBuffer:forest offset:0 atIndex:1];
+    float sx = sinf(player.yaw), sz = -cosf(player.yaw);
+    for (auto &cell : visible) {
+      float x = cell.x - player.x, z = cell.z - player.z, d2 = x * x + z * z;
+      if (pass == 2 && d2 > sq(312))
+        continue;
+      if (pass != 2 && d2 > sq(245) && fabsf(player.pitch) < .9f && x * sx + z * sz < -.29f * sqrtf(d2))
+        continue;
+      int n = cell.n;
+      // Subsets end at the exact stable seed used by the shader. A cell
+      // closer than its radius to a fade boundary keeps the denser list.
+      if (d2 > sq(2970) || d2 > sq(1550)) {
+        float threshold = d2 > sq(2970) ? .225f : .52f;
+        auto it = land.trees.begin() + cell.first;
+        n = std::upper_bound(it, it + n, threshold, [](float x, const Instance &t) { return x < t.info.w; }) -
+            it;
+        if (!n)
+          continue;
+      }
+      [enc setVertexBufferOffset:sizeof(Instance) * cell.first atIndex:1];
+      [enc drawPrimitives:MTLPrimitiveTypeTriangle
+              vertexStart:0
+              vertexCount:d2 < sq(307) ? 18 : 6
+            instanceCount:n];
+    }
+    const int lengths[] = {0, 6 * 16 * 5, 324, 6, 6};
+    for (kind = 1; kind <= 9; kind++) {
+      if (kind == 9)
+        [enc setVertexBuffer:model[3].buf offset:0 atIndex:3];
+      else if (kind >= 5 && kind <= 7)
+        [enc setVertexBuffer:model[kind - 5].buf offset:0 atIndex:3];
+      if (kind == 3 && pass != 0)
+        continue;
+      auto &b = local[kind];
+      if (!b.count)
+        continue;
+      [enc setVertexBuffer:b.buf offset:0 atIndex:1];
+      [enc setVertexBytes:&kind length:4 atIndex:2];
+      [enc setFragmentBytes:&kind length:4 atIndex:2];
+      [enc drawPrimitives:MTLPrimitiveTypeTriangle
+              vertexStart:0
+              vertexCount:(kind == 9   ? model[3].count
+                           : kind == 8 ? 48
+                           : kind >= 5 ? model[kind - 5].count
+                                       : lengths[kind])
+            instanceCount:b.count];
+    }
+    if (hypotf(15740 - player.x, 9473 - player.z) < 1800) {
+      [enc setRenderPipelineState:pass == 2 ? detailShadow : detail];
+      [enc setVertexBuffer:village.buf offset:0 atIndex:1];
+      [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:village.count];
+    }
+    if (!pass) {
+      f.params.z = 1;
+      constants(enc, f);
+      terrainDraw(enc, true);
+    }
+    if (pass != 2) {
+      [enc setDepthStencilState:readZ];
+      [enc setRenderPipelineState:stream];
+      [enc setVertexBuffer:cascades offset:0 atIndex:1];
+      [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:dropCount];
+    }
+    if (pass == 0) {
+      [enc setRenderPipelineState:mist];
+      for (auto &fall : falls) {
+        float x = fall[2], z = fall[3];
+        if (hypotf(x - player.x, z - player.z) > 1700)
+          continue;
+        V4 pool = {x, land.y(x, z), z, fall[4]};
+        [enc setVertexBytes:&pool length:sizeof(pool) atIndex:1];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:704];
+      }
+    }
+    if (pass == 0 && player.cycling && player.zoom < 1.75f) {
+      f.params.z = -1;
+      f.params.y = player.steer;
+      f.params.w = player.ridden;
+      constants(enc, f);
+      [enc setDepthStencilState:greater];
+      [enc setRenderPipelineState:detail];
+      [enc setVertexBuffer:bike.buf offset:0 atIndex:1];
+      [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:bike.count];
+    }
+    [enc endEncoding];
+  }
+  Command render(Texture output, id<CAMetalDrawable> drawable = nil) {
+    int w = output.width * quality, h = output.height * quality;
+    if (w > 5760 || h > 3800) {
+      float scale = std::min(5760.f / w, 3800.f / h);
+      w *= scale;
+      h *= scale;
+    }
+    if (!tex[18] || tex[18].width != w || tex[18].height != h) {
+      tex[17] = target(w / 2, h / 2, hdr);
+      reflectionZ = target(w / 2, h / 2, zformat);
+      tex[18] = target(w, h, hdr);
+      tex[19] = target(w, h, zformat);
+    }
+    scatter();
+    auto f = frame(w, h);
+    tex[13] = skies[weather];
+    tex[14] = photos[std::min(6, player.nearest)];
+    Command cmd = [queue commandBuffer];
+    if (refresh) {
+      scene(cmd, f, nil, tex[16], 2);
+      refresh = false;
+    }
+    if (f.anchor.w > .5)
+      scene(cmd, f, tex[17], reflectionZ, 1);
+    scene(cmd, f, tex[18], tex[19], 0);
+    auto enc = begin(cmd, output, nil);
+    constants(enc, f);
+    [enc setRenderPipelineState:post];
+    [enc setFragmentTexture:tex[18] atIndex:18];
+    [enc setFragmentTexture:tex[19] atIndex:19];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+    if (drawable)
+      [cmd presentDrawable:drawable];
+    [cmd commit];
+    return cmd;
+  }
+  void capture(NSString *path, int w = 1800, int h = 1060) {
+    auto desc =
+        [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:finalFormat width:w height:h mipmapped:NO];
+    desc.storageMode = MTLStorageModeShared;
+    desc.usage = MTLTextureUsageRenderTarget;
+    Texture result = [gpu newTextureWithDescriptor:desc];
+    auto cmd = render(result);
+    [cmd waitUntilCompleted];
+    if (cmd.error)
+      fail(cmd.error.localizedDescription);
+    vector<uint8_t> rgba(w * h * 4);
+    [result getBytes:rgba.data() bytesPerRow:w * 4 fromRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0];
+    auto color = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    auto ctx =
+        CGBitmapContextCreate(rgba.data(), w, h, 8, w * 4, color,
+                              (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+    auto picture = CGBitmapContextCreateImage(ctx);
+    auto dest = CGImageDestinationCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path],
+                                                CFSTR("public.jpeg"), 1, nil);
+    if (!dest)
+      throw std::runtime_error("Failed to save capture");
+    CGImageDestinationAddImage(
+        dest, picture,
+        (__bridge CFDictionaryRef)
+            @{(__bridge NSString *)kCGImageDestinationLossyCompressionQuality : @.96});
+    bool ok = CGImageDestinationFinalize(dest);
+    CFRelease(dest);
+    CGImageRelease(picture);
+    CGContextRelease(ctx);
+    CGColorSpaceRelease(color);
+    if (!ok)
+      throw std::runtime_error("Failed to save capture");
+  }
+};

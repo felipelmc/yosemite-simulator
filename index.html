@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#14231f" />
+    <link rel="icon" href="./mark.svg" />
+    <link rel="preload" as="image" href="./images/tunnel.webp" />
+    <title>Yosemite National Park · Visita virtual</title>
+  </head>
+  <body>
+    <main id="park">
+      <div
+        id="stage"
+        aria-label="Paisagem interativa. Arraste para olhar em volta e use a roda do mouse para aproximar."
+      >
+        <img id="backdrop" alt="" src="./images/tunnel-small.webp" />
+        <canvas id="world"></canvas>
+        <canvas id="flakes" hidden></canvas>
+        <canvas id="fade"></canvas>
+      </div>
+      <div id="shade"></div>
+      <div id="points" class="hud"></div>
+      <header class="hud">
+        <div class="identity">
+          <img src="./mark.svg" alt="" />
+          <div>Yosemite<small>National Park</small></div>
+        </div>
+        <div class="compass" aria-hidden="true"><span id="ticks"></span></div>
+        <div class="cluster">
+          <button
+            class="glass pill"
+            id="walk"
+            aria-label="Explorar livremente em primeira pessoa"
+            data-hint="Entrar em primeira pessoa (W)"
+          >
+            <i data-icon="footprints"></i><span>Explorar livremente</span>
+          </button>
+          <button class="glass pill" id="weather">
+            <i data-icon="sun"></i><span>Dia claro</span><i data-icon="chevronDown"></i>
+          </button>
+          <button
+            class="glass round"
+            id="sound"
+            aria-label="Ativar som ambiente"
+            data-hint="Ativar som (S)"
+          >
+            <i data-icon="volumeX"></i>
+          </button>
+          <button
+            class="glass round"
+            id="settings"
+            aria-label="Opções da visita"
+            data-hint="Opções da visita"
+          >
+            <i data-icon="slidersHorizontal"></i>
+          </button>
+          <button class="glass round" id="fullscreen" aria-label="Tela cheia" data-hint="Tela cheia (F)">
+            <i data-icon="maximize"></i>
+          </button>
+        </div>
+      </header>
+      <aside class="hud" id="actions">
+        <div class="glass zoom">
+          <button id="plus" aria-label="Aproximar" data-hint="Aproximar (+)">
+            <i data-icon="plus"></i>
+          </button>
+          <button id="minus" aria-label="Afastar" data-hint="Afastar (−)">
+            <i data-icon="minus"></i>
+          </button>
+        </div>
+        <button
+          id="reset"
+          class="glass round"
+          aria-label="Voltar à vista inicial"
+          data-hint="Centralizar (R)"
+        >
+          <i data-icon="scan"></i>
+        </button>
+        <button
+          id="hide"
+          class="glass round"
+          aria-label="Ocultar controles"
+          data-hint="Só a paisagem (H)"
+        >
+          <i data-icon="eye"></i>
+        </button>
+      </aside>
+      <footer class="hud">
+        <section class="location" aria-live="polite">
+          <div class="eyebrow"><i data-icon="mapPin"></i><span id="area">Yosemite Valley</span></div>
+          <h1>
+            <span id="name">Tunnel View</span
+            ><button id="details" aria-label="Sobre este lugar" data-hint="Sobre este lugar">
+              <i data-icon="info"></i>
+            </button>
+          </h1>
+          <div class="metadata">
+            <i data-icon="mountain"></i><span id="height"></span><b></b><span id="coords"></span>
+          </div>
+        </section>
+        <nav aria-label="Paradas da visita">
+          <button id="prev" class="round glass" data-hint="Parada anterior" aria-label="Parada anterior">
+            <i data-icon="chevronLeft"></i>
+          </button>
+          <div id="film"></div>
+          <button id="next" class="round glass" data-hint="Próxima parada" aria-label="Próxima parada">
+            <i data-icon="chevronRight"></i>
+          </button>
+        </nav>
+        <button id="map" aria-label="Explorar mapa 3D" data-hint="Mapa 3D (M)">
+          <span class="mini"
+            ><span id="terrain"></span><span id="heading"></span><b></b><strong>N</strong></span
+          >
+          <span class="open-map"><i data-icon="map"></i></span>
+        </button>
+      </footer>
+      <div id="trailUI" hidden>
+        <div class="compass"><span id="gameTicks"></span></div>
+        <div class="trail-buttons">
+          <button
+            id="gameMap"
+            class="glass round"
+            aria-label="Mapa e viagem rápida"
+            data-hint="Mapa e viagem rápida (M)"
+          >
+            <i data-icon="map"></i>
+          </button>
+          <button id="lens" class="glass round" aria-label="Binóculos" data-hint="Binóculos (B)">
+            <i data-icon="binoculars"></i>
+          </button>
+          <button
+            id="shutterButton"
+            class="glass round"
+            aria-label="Fotografar"
+            data-hint="Fotografar (C)"
+          >
+            <i data-icon="camera"></i>
+          </button>
+          <button
+            id="gameWeather"
+            class="glass round"
+            aria-label="Mudar ambiente"
+            data-hint="Mudar ambiente (T)"
+          >
+            <i data-icon="sun"></i>
+          </button>
+          <button
+            id="walkSound"
+            class="glass round"
+            aria-label="Som ambiente"
+            data-hint="Som ambiente (V)"
+          >
+            <i data-icon="volume2"></i>
+          </button>
+          <button id="gameFull" class="glass round" aria-label="Tela cheia" data-hint="Tela cheia (F)">
+            <i data-icon="maximize"></i>
+          </button>
+          <button
+            id="walkClose"
+            class="glass round"
+            aria-label="Voltar às fotografias"
+            data-hint="Voltar às fotografias"
+          >
+            <i data-icon="x"></i>
+          </button>
+        </div>
+        <div id="shutter"></div>
+        <div id="location">
+          <button id="radar" aria-label="Abrir mapa">
+            <canvas id="miniMap" width="288" height="288"></canvas><strong>N</strong>
+          </button>
+          <div>
+            <div class="eyebrow" id="elevation"></div>
+            <div id="localName"></div>
+            <div id="mileage"></div>
+          </div>
+        </div>
+        <div id="destination" hidden></div>
+        <div id="gameHelp">
+          <div class="keyGuide">
+            <span><kbd>W A S D</kbd> andar</span><span><kbd>Shift</kbd> correr</span
+            ><span><kbd>Espaço</kbd> pular</span><span><kbd>M</kbd> mapa</span>
+          </div>
+          <div id="lookHelp">
+            Clique na paisagem para controlar a câmera ou arraste para olhar em volta
+          </div>
+          <span class="swipeHelp">Use o controle para andar e deslize para olhar</span>
+        </div>
+        <div id="stick"><span></span></div>
+        <button id="jump" class="round glass" aria-label="Pular"><i data-icon="arrow"></i></button>
+        <div id="gameAtlas" hidden>
+          <div class="atlas-box">
+            <div class="atlas-head">
+              <div>
+                <div class="eyebrow">Exploração livre</div>
+                <h2>Vale de Yosemite</h2>
+              </div>
+              <button id="atlasClose" class="round glass" aria-label="Continuar a pé">
+                <i data-icon="x"></i>
+              </button>
+            </div>
+            <div id="chart">
+              <canvas id="atlasImage" width="1792" height="1280"></canvas>
+              <div id="atlasSpots"></div>
+              <div id="you"></div>
+              <div id="mapTarget" hidden></div>
+            </div>
+            <div class="atlas-foot">
+              <div id="pinText">Escolha um lugar ou toque no mapa.</div>
+              <div>
+                <button class="glass pill" id="setTarget" disabled>Marcar destino</button>
+                <button class="pill" id="travel" disabled>Ir até lá <i data-icon="arrow"></i></button>
+              </div>
+            </div>
+            <div class="atlas-note">
+              27 × 19 km &nbsp; · &nbsp; Traçados aproximados &nbsp; · &nbsp; <b>Trilhas</b> &nbsp;
+              <b>Rios</b>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="mapUI" hidden>
+        <section class="map-title">
+          <div class="eyebrow">Mapa em 3D</div>
+          <h2>Vale de Yosemite</h2>
+        </section>
+        <button id="mapClose" class="glass round" aria-label="Voltar à visita">
+          <i data-icon="x"></i>
+        </button>
+        <div id="pins"></div>
+        <div class="map-tools">
+          <button id="fly" class="pill glass">
+            <i data-icon="bird"></i><span>Sobrevoar o vale</span>
+          </button>
+          <button id="mapReset" class="round glass" aria-label="Recentrar mapa">
+            <i data-icon="scan"></i>
+          </button>
+        </div>
+        <div class="map-help">Arraste para girar · Use o zoom para se aproximar</div>
+      </div>
+      <section id="tour" hidden>
+        <div id="caption"></div>
+        <div class="tour-controls">
+          <button id="backTour" aria-label="Anterior"><i data-icon="skipBack"></i></button>
+          <button id="pause" aria-label="Pausar"><i data-icon="pause"></i></button>
+          <button id="skip" aria-label="Próxima"><i data-icon="skipForward"></i></button>
+          <div class="progress"><span></span></div>
+          <span id="count"></span>
+          <button id="end" aria-label="Encerrar passeio"><i data-icon="x"></i></button>
+        </div>
+      </section>
+      <button id="restore" aria-label="Mostrar controles" class="glass round" hidden>
+        <i data-icon="eyeOff"></i>
+      </button>
+      <section id="panel" class="glass" role="dialog" hidden></section>
+      <div id="wait" hidden><span></span></div>
+      <div id="notice" role="status" hidden></div>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
