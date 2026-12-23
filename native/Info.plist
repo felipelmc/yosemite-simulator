@@ -7,8 +7,8 @@
 <key>CFBundleDisplayName</key><string>Yosemite</string>
 <key>CFBundleIconFile</key><string>Park.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>2.1</string>
-<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleShortVersionString</key><string>2.2</string>
+<key>CFBundleVersion</key><string>4</string>
 <key>CFBundleDevelopmentRegion</key><string>pt_BR</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>

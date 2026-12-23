@@ -136,11 +136,12 @@ Boulder 01 · Rico Cilliers · https://polyhaven.com/a/boulder_01
 Fern 02 · Rob Tuytel e Rico Cilliers · https://polyhaven.com/a/fern_02
 Grass Medium 01 · Rob Tuytel e Rico Cilliers · https://polyhaven.com/a/grass_medium_01
 
-Na versão nativa, os cantos são trechos esparsos da gravação Hermit Thrush feita no Yosemite National Park, pelo National Park Service. O vento, a água e os passos usam os registros da seção Paisagem sonora. A versão 2.1 usa a gravação de queda indicada abaixo. Dawn Chorus só toca na edição para navegador.
+Na versão nativa, os cantos são trechos esparsos da gravação Hermit Thrush feita no Yosemite National Park, pelo National Park Service. O vento, a água e os passos usam os registros da seção Paisagem sonora. Desde a versão 2.1, o simulador usa a gravação de queda indicada abaixo. Dawn Chorus só toca na edição para navegador.
 https://www.nps.gov/subjects/sound/sounds-hermit-thrush.htm
 
 Waterfall at the Historic Entrance · National Park Service, Mammoth Cave National Park. Trecho recortado, filtrado e equalizado para o simulador. Não foi gravado no Yosemite.
 https://www.nps.gov/maca/learn/nature/soundscapes.htm
+Na versão 2.2, spray.mp3 usa as frequências agudas da mesma gravação de Mammoth Cave. O simulador controla a direção e a intensidade dessa camada separadamente conforme a exposição aos respingos.
 O ruído da bicicleta e a campainha são sínteses originais.
 
 Materiais e modelo da Poly Haven sob CC0, com conversão de texturas e simplificação da malha.
@@ -153,8 +154,12 @@ Pine Bark · Dimitrios Savva · https://polyhaven.com/a/pine_bark
 Referências para as construções e a névoa das cataratas
 Curry Village · https://www.nps.gov/places/000/curry-village.htm
 A Sense of Place · https://www.nps.gov/yose/learn/management/upload/senseofplace.pdf
+Camp Curry · https://www.nps.gov/parkhistory/online_books/yose/camp_curry_clr.pdf
 Mist Trail · https://www.nps.gov/yose/planyourvisit/vernalnevadatrail.htm
 As cabanas, tendas e mesas foram modeladas para o simulador. A implantação é ilustrativa.
 
 DEMONSTRAÇÃO DA VERSÃO 2.1
 A montagem audiovisual tem licença CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Crédito da montagem e das capturas do simulador a Felipe Lamarca. Os originais mantêm suas licenças. A montagem usa trechos das fotos de Nitesh Aggerwal, Steffen Schmitz, Quentin Dr e Thomas Wolf (www.foto-tw.de), projetadas sobre as montanhas, com mudanças de perspectiva, cor e luz. O vento de Robert EA Harvey, os passos, o rio, o tordo e a cachoeira foram recortados, equalizados e mixados. Os créditos, as fontes e as licenças de cada obra estão acima.
+
+DEMONSTRAÇÃO DA VERSÃO 2.2
+Wind and water · Filme de 36 segundos. Montagem e capturas de Felipe Lamarca sob CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). As fontes fotográficas das vistas de Tunnel View, El Capitan e Mirror Lake são Nitesh Aggerwal, Jarek Tuszyński e Quentin Dr, respectivamente. Os trechos usados no relevo passam por mudanças de perspectiva, cor e iluminação. A mixagem combina o vento de Robert EA Harvey com as gravações de passos, água corrente e queda identificadas acima. Os originais mantêm suas licenças.

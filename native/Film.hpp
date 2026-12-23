@@ -3,7 +3,7 @@
 
 // Deterministic in-engine capture. No display or third-party runtime required.
 // The frame stream on stdout is raw BGRA. See scripts/demo.sh for encoding.
-inline int film(bool contact, NSString *path) {
+inline int film(bool contact, NSString *path, const char *logPath = nullptr) {
   constexpr int width = 1920, height = 1080, fps = 30, frames = 6 * fps;
   Engine e(MTLCreateSystemDefaultDevice(), NSBundle.mainBundle.resourcePath.UTF8String);
   auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:finalFormat
@@ -15,74 +15,137 @@ inline int film(bool contact, NSString *path) {
   Texture result = [e.gpu newTextureWithDescriptor:desc];
   vector<uint8_t> pixels(width * height * 4);
   int places[] = {0, 0, 1, 7, 5, 8, 4, 7, 6};
-  for (int shot = 0; shot < 9; shot++) {
+  std::ofstream levels;
+  const bool weather = logPath != nullptr;
+  if (weather) {
+    levels.open(logPath);
+    if (!levels)
+      return 3;
+    places[1] = 2;
+    places[2] = 4;
+    places[3] = 5;
+    places[4] = 8;
+    places[5] = 7;
+  }
+  int total = weather ? 6 : 9;
+  for (int shot = 0; shot < total; shot++) {
     auto &p = e.player;
     p.spawn(e.land, places[shot]);
     e.weather = shot >= 6 ? 1 : 0;
     e.refresh = true;
-    if (shot == 1) {
+    if (weather) {
+      if (shot == 0)
+        p.warp(e.land, 6631, 11898, 232, 15);
+      if (shot == 3)
+        p.warp(e.land, 18128, 10632 - 17 * smooth(18107, 18155, 18128), 86, 6);
+      if (shot == 5) {
+        e.weather = 2;
+        p.yaw = 90 * rad;
+        for (int j = 0; j < 225; ++j) {
+          e.scatter();
+          p.move(e.land, 1.f / 60, 1, 0, false);
+          e.advance(1. / 60);
+        }
+      }
+    } else if (shot == 1) {
       for (int i = 0; i < 1090; i++) {
         e.scatter();
         p.move(e.land, 1.f / 60, 1, 0, true);
       }
     }
-    if (shot == 3) {
+    if (!weather && shot == 3) {
       p.warp(e.land, 15689, 9473, 90, -5);
       p.mount();
     }
     if (shot == 7)
       p.warp(e.land, 15721, 9474, 47, 3);
-    fprintf(stderr, "[%d/9] %s\n", shot + 1, spots[places[shot]].label);
+    fprintf(stderr, "[%d/%d] %s\n", shot + 1, total, spots[places[shot]].label);
     for (int j = 0; j < frames; j++)
       @autoreleasepool {
         float u = j / float(frames - 1), t = smooth(0, 1, u);
         float forward = 0;
-        switch (shot) {
-        case 0:
-          p.yaw = rad * (62 + 18 * t);
-          p.pitch = rad * (3 + 4 * t);
-          p.zoom = 1 + .14 * t;
-          break;
-        case 1:
-          forward = 1;
-          p.pitch = rad * (-16 + 19 * t);
-          p.yaw = rad * (72 - 12 * t);
-          break;
-        case 2:
-          p.yaw = rad * (53 + 21 * t);
-          p.pitch = rad * (-3 + 14 * t);
-          break;
-        case 3:
-          forward = 1;
-          p.pitch = rad * (-7 + 7 * t);
-          break;
-        case 4:
-          p.yaw = rad * (83 - 8 * t);
-          p.pitch = rad * (8 + 15 * t);
-          forward = 1;
-          break;
-        case 5:
-          p.yaw = rad * (113 - 13 * t);
-          p.pitch = rad * (11 + 35 * t);
-          break;
-        case 6:
-          p.yaw = rad * (47 + 21 * t);
-          p.pitch = rad * (-3 + 9 * t);
-          break;
-        case 7:
-          p.yaw = rad * (39 + 29 * t);
-          forward = .61f;
-          p.pitch = rad * (1 + 5 * t);
-          break;
-        case 8:
-          p.yaw = rad * (47 + 6 * t);
-          p.pitch = rad * (-2 + 5 * t);
-          p.zoom = 1 + .32 * t;
-          break;
-        }
+        if (weather) {
+          switch (shot) {
+          case 0:
+            p.pitch = (13 + 11 * t) * rad;
+            p.yaw = (218 + 8 * t) * rad;
+            break;
+          case 1:
+            p.pitch = (-25 + 37 * t) * rad;
+            p.yaw = (332 + 10 * t) * rad;
+            forward = .6;
+            break;
+          case 2:
+            p.pitch = (-9 - 58 * smooth(.08, .69, u)) * rad;
+            forward = u < .8 ? .85 : 0;
+            break;
+          case 3:
+            p.pitch = (3 + 18 * t) * rad;
+            p.yaw = (62 + 5 * t) * rad;
+            forward = 1;
+            break;
+          case 4:
+            p.pitch = (-11 + 35 * t) * rad;
+            p.yaw = (118 - 12 * t) * rad;
+            break;
+          case 5:
+            p.yaw = -90 * rad;
+            p.pitch = (-54 + 62 * smooth(.05, .88, u)) * rad;
+            break;
+          }
+        } else
+          switch (shot) {
+          case 0:
+            p.yaw = rad * (62 + 18 * t);
+            p.pitch = rad * (3 + 4 * t);
+            p.zoom = 1 + .14 * t;
+            break;
+          case 1:
+            forward = 1;
+            p.pitch = rad * (-16 + 19 * t);
+            p.yaw = rad * (72 - 12 * t);
+            break;
+          case 2:
+            p.yaw = rad * (53 + 21 * t);
+            p.pitch = rad * (-3 + 14 * t);
+            break;
+          case 3:
+            forward = 1;
+            p.pitch = rad * (-7 + 7 * t);
+            break;
+          case 4:
+            p.yaw = rad * (83 - 8 * t);
+            p.pitch = rad * (8 + 15 * t);
+            forward = 1;
+            break;
+          case 5:
+            p.yaw = rad * (113 - 13 * t);
+            p.pitch = rad * (11 + 35 * t);
+            break;
+          case 6:
+            p.yaw = rad * (47 + 21 * t);
+            p.pitch = rad * (-3 + 9 * t);
+            break;
+          case 7:
+            p.yaw = rad * (39 + 29 * t);
+            forward = .61f;
+            p.pitch = rad * (1 + 5 * t);
+            break;
+          case 8:
+            p.yaw = rad * (47 + 6 * t);
+            p.pitch = rad * (-2 + 5 * t);
+            p.zoom = 1 + .32 * t;
+            break;
+          }
         e.scatter();
         p.move(e.land, 1.f / fps, forward, 0, false);
-        e.time += 1. / fps;
+        e.advance(1. / fps);
+        if (weather) {
+          auto air = e.conditions();
+          float pan = sinf(atan2f(air.pool.x - p.x, p.z - air.pool.z) - p.yaw);
+          levels << shot << " " << air.gust << " " << air.distance << " " << air.facing << " " << air.spray
+                 << " " << pan << " " << p.contactIndex << " " << p.immersed << "\n";
+        }
         if (contact) {
           if (j == 0 || j == frames / 2 || j == frames - 1)
             e.capture(

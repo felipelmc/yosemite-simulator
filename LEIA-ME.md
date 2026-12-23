@@ -1,10 +1,24 @@
 # Yosemite Simulator
 
-[English](README.md) · [Baixar para macOS](https://github.com/felipelmc/yosemite-simulator/releases/latest/download/Yosemite-2.1-macOS-arm64.zip) · [Ver a demonstração em 1080p](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.1.0/Yosemite-Simulator.mp4)
+[English](README.md) · [Baixar para macOS](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.2.0/Yosemite-2.2-macOS-arm64.zip) · [Vento e água em 36 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.2.0/Yosemite-2.2.mp4) · [Passeio pelo vale em 54 segundos](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.1.0/Yosemite-Simulator.mp4)
 
 ![Vista de Tunnel View](capturas/v2.1/tunnel-view.jpg)
 
 Quando fui à Califórnia, nevou tanto que não consegui visitar Yosemite. Fiz este simulador para poder explorar o vale no meu ritmo.
+
+## Vento e água na versão 2.2
+
+Em **3**, olhe para o capim e espere passar uma rajada. O som acompanha o vento que dobra as hastes e alcança as copas. Em **5**, siga em frente até a margem e olhe para baixo. A água se abre em círculos a cada passada.
+
+![Granito molhado abaixo de Vernal Fall](capturas/v2.2/granite.jpg)
+
+Em **9**, vire devagar de costas para a queda. Com fones, você ouve a água mudar de direção. Chegam menos respingos e as gotas que já estavam na lente continuam escorrendo. **L** limpa a lente. Nos ajustes, desligue **Gotas na lente** para manter a névoa e o som sem as gotas sobre a imagem.
+
+Em **8**, partindo do dia claro, aperte **T** duas vezes. Caminhe ou pedale alguns metros e olhe para trás.
+
+![Neve em Curry Village](capturas/v2.2/snow.jpg)
+
+[Como o vento, a água e as pegadas funcionam](REALISMO.md)
 
 ## Três passeios
 
@@ -28,6 +42,7 @@ Clique na paisagem para controlar a câmera. Caminhe com **W A S D**, corra com 
 | T | Alternar entre dia, entardecer e neve |
 | C | Fotografar a paisagem em JPEG na pasta `~/Pictures/Yosemite` |
 | V | Alternar o som ambiente |
+| L | Limpar as gotas da lente |
 
 Para ver o Half Dome ao entardecer, comece com **7**, pressione **T** uma vez e use **B**. Para ver os reflexos na água, experimente **2** ou **5**. A qualidade inicial é **Muito alta**. Em telas de alta resolução, a opção **Ultra** pode diminuir a fluidez. A resolução interna tem limite de 5760 × 3800.
 
@@ -42,9 +57,12 @@ saida="$(mktemp -d)"
 binario="./Yosemite.app/Contents/MacOS/Yosemite"
 "$binario" --render "$saida"  # nove vistas, clima e caminhada
 "$binario" --test "$saida"    # janela, mapa, ajustes, recursos de som e viagem
-"$binario" --continuity      # comparação em 12 limites de células da floresta e da vila
-"$binario" --benchmark        # tempo de GPU em cinco cenas fora da tela
+"$binario" --elements "$saida" # vento, respingos, água rasa, neve e capturas
+"$binario" --continuity       # comparação em 16 limites de células, com a câmera em movimento e parada
+"$binario" --benchmark        # tempo de GPU em seis cenas fora da tela
 ```
+
+A demonstração de 36 segundos pode ser gravada com `./scripts/weather-reel.sh` em um Mac com Node.js e FFmpeg com os recursos drawtext e libx264. As seis tomadas usam o motor do aplicativo. A mixagem em estéreo acompanha os dados de cada quadro.
 
 ## Edição para navegador
 

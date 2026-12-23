@@ -17,13 +17,19 @@ using std::vector;
 constexpr float W = 27080, D = W * 5 / 7, rad = M_PI / 180;
 constexpr int NX = 13540, NZ = 9672;
 constexpr float dz = D / NZ;
-inline float sq(float a) { return a * a; }
-inline float lerp(float a, float b, float t) { return a + (b - a) * t; }
+inline float sq(float a) {
+  return a * a;
+}
+inline float lerp(float a, float b, float t) {
+  return a + (b - a) * t;
+}
 inline float smooth(float a, float b, float t) {
   float f = clamp((t - a) / (b - a), 0.f, 1.f);
   return f * f * (3 - 2 * f);
 }
-inline V4 vec(V3 a, float w = 0) { return {a.x, a.y, a.z, w}; }
+inline V4 vec(V3 a, float w = 0) {
+  return {a.x, a.y, a.z, w};
+}
 inline float hash(int x, int z, int n = 0) {
   uint32_t h = x * 374761393u + z * 668265263u + n * 1597334677u;
   h = (h ^ (h >> 13)) * 1274126177u;
@@ -46,7 +52,7 @@ constexpr Stop spots[] = {{6520, 11938, 72, 5, 72, "Tunnel View", "YOSEMITE VALL
                           {18108, 10632, 84, 17, 84, "Vernal Fall", "MIST TRAIL"},
                           {15609, 10273, 51, 0, 51, "Glacier Point", "SIERRA NEVADA"},
                           {15717, 9473, 86, 3, 86, "Curry Village", "CABANAS DO VALE"},
-                          {18172, 10615, 109, 20, 105, "Mist Trail", "BASE DE VERNAL FALL"}};
+                          {18172, 10615, 109, 13, 105, "Mist Trail", "BASE DE VERNAL FALL"}};
 constexpr int stopCount = sizeof(spots) / sizeof(Stop);
 struct Cabin {
   float x, z, half;
@@ -288,6 +294,17 @@ struct Land {
   }
 };
 struct Walker {
+  // Contact history in world space. Signed force distinguishes submerged steps.
+  std::array<V4, 12> contacts{}, prints{};
+  unsigned contactIndex = 0;
+  float wheelTravel = 0, depth = 0;
+  bool immersed = false;
+  void impact(float force) {
+    float side = cycling ? 0 : (contactIndex % 2 ? -.13f : .13f);
+    prints[contactIndex % contacts.size()] = {cosf(yaw), sinf(yaw), cycling ? 1.f : 0.f, 1.f};
+    contacts[contactIndex++ % contacts.size()] = {x + side * cosf(yaw), z + side * sinf(yaw), 0,
+                                                  immersed ? force : -force};
+  }
   float x = 0, y = 0, z = 0, yaw = 0, pitch = 0, vx = 0, vz = 0, vy = 0, dist = 0, steps = 0, speed = 0,
         wet = 0, zoom = 1;
   bool grounded = true, border = false, cycling = false;
@@ -395,6 +412,9 @@ struct Walker {
       speed = lerp(speed, travel / dt, damp);
       Sample g = l.sample(x, z);
       wet = g.wet;
+      depth = std::max(0.f, g.water - g.h);
+      bool inWater = immersed, wasGrounded = grounded;
+      float fallSpeed = -vy;
       if (grounded && h - g.h < .19f)
         y = g.h;
       else {
@@ -407,8 +427,22 @@ struct Walker {
           grounded = true;
         }
       }
-      if (grounded && !cycling)
+      for (auto &c : contacts)
+        c.z += dt;
+      immersed = depth > .008f && y < g.water;
+      bool strike = !wasGrounded && grounded && fallSpeed > 1.75f;
+      bool step = false;
+      if (grounded && !cycling) {
+        int prior = int(steps);
         steps += travel / lerp(.85f, 1.71f, smooth(2, 6.6f, speed));
+        step = prior != int(steps);
+      }
+      if (grounded && cycling)
+        wheelTravel += travel;
+      if (step || strike || (!inWater && immersed) || (cycling && wheelTravel > .38f)) {
+        wheelTravel = 0;
+        impact(strike ? 1.44f : cycling ? .65f : .86f + .24f * smooth(1, 6, speed));
+      }
     }
     locate();
   }

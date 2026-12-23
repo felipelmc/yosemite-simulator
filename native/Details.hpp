@@ -44,6 +44,35 @@ struct Details {
       tri(b, b + u * tip, b + v * tip, tint);
     }
   }
+  // Short, uneven runs of granite on the steep part of the Mist Trail.
+  void steps(const Land &land) {
+    auto center = [](float x) { return 10632.f - 17.f * smooth(18107, 18155, x); };
+    for (int i = 0; i < 66; ++i) {
+      if ((i > 11 && i < 17) || (i > 40 && i < 47))
+        continue;
+      float x = 18120.f + i * .59f;
+      float middle = x + .295f;
+      float z = center(middle);
+      float h = land.y(x + .46f, center(x + .46f)) + .07f;
+      float half = .78f + .32f * hash(i, 79);
+      float shade = .85f + .35f * hash(i, 293);
+      V4 color = {shade, shade * .95f, shade * .87f, 7};
+      V3 rim[8];
+      float notch = hash(i, 389) * .09f;
+      for (int j = 0; j < 8; j++) {
+        float a = j == 0 || j == 7 ? -.34f : j == 1 || j == 6 ? -.22f : j == 2 || j == 5 ? .22f : .33f;
+        float b = (j < 4 ? -1.f : 1.f) * half * ((j == 0 || j == 3 || j == 4 || j == 7) ? .82f : 1);
+        rim[j] = {middle + a + hash(i, j) * .028f, h + .026f * hash(i, j, 11) - notch * b * b,
+                  center(middle + a) + b};
+      }
+      for (int j = 0; j < 8; j++) {
+        auto a = rim[j], b = rim[(j + 1) % 8];
+        V3 fall = {0, .56, 0};
+        tri({middle, h + .026f, z}, a, b, color);
+        panel(a, b, b - fall, a - fall, color);
+      }
+    }
+  }
   void village(const Land &land) {
     V4 cedar = {.58, .48, .34, 1}, trim = {.22, .235, .18, 1}, panes = {.036, .062, .077, 3},
        stone = {.74, .78, .79, 4};
@@ -55,7 +84,30 @@ struct Details {
       float tint = hash(int(x), int(z)) * .48 + .74;
       V4 wood = {.61f * tint, .45f * tint, .31f * tint, 1}, canvas = {.76, .68, .51, 2};
       V4 facade = h.canvas ? canvas : wood;
-      box({0, -.98f, 0}, {2 * w - .06f, 1.8f, depth * 2 - .03f}, stone);
+      if (h.canvas) {
+        // Rolled canvas fly, lashings and raised deck on timber piers.
+        rod({-.67f, 2.105f, -depth - .16f}, {.67f, 2.105f, -depth - .16f}, .103f, canvas, 14);
+        for (float j : {-1.f, 1.f}) {
+          rod({j * .49f, 2.105f, -depth - .16f}, {j * .53f, 2.105f, -depth - .16f}, .111f, trim, 10);
+          for (float k : {-1.f, 1.f}) {
+            box({j * (w - .23f), -.55f, k * (depth - .24f)}, {.21, 1.1, .21}, cedar);
+            rod({j * (w + .4f), wall - .17f, k * (depth + .34f)},
+                {j * (w + 1.21f), -.56f, k * (depth + .67f)}, .011f, trim, 4);
+          }
+        }
+      } else {
+        // Recessed horizontal courses on the wood siding and a gable vent.
+        for (int i = 0; i < 15; i++) {
+          float k = .17f + i * .19f;
+          if (k > .68f && k < 2.31f)
+            continue;
+          box({0, k, -depth - .018f}, {2 * w, .032f, .054f}, trim);
+        }
+        for (int i = 0; i < 6; i++)
+          box({0, wall + .48f + i * .089f, -depth - .03f}, {1.13f, .064f, .078f}, trim);
+      }
+      if (!h.canvas)
+        box({0, -.98f, 0}, {2 * w - .06f, 1.8f, depth * 2 - .03f}, stone);
       box({0, -.13f, -.69f}, {2 * w + .3f, .29f, depth * 2 + 1.63f}, trim);
       box({0, wall / 2, 0}, {2 * w, wall, depth * 2}, facade);
       for (float s : {-1.f, 1.f}) {
@@ -85,6 +137,9 @@ struct Details {
             box({s * (.99f + j * .275f), .408f, -depth - 1.26f}, {.049f, .83f, .057f}, trim);
         } else {
           box({s * (w + .012f), 1.3f, 0}, {.09f, .72f, 1.3f}, trim);
+          rod({s * (w + .067f), 1.69f, -.75f}, {s * (w + .067f), 1.69f, .75f}, .089f, canvas, 12);
+          for (float k : {-1.f, 1.f})
+            box({s * (w + .07f), 1.33f, .57f * k}, {.04f, .63f, .04f}, cedar);
           for (int j = 0; j < 4; j++)
             box({s * w, 1.02f, 1.74f - j * 1.25f}, {.065f, 2.04f, .065f}, cedar);
         }

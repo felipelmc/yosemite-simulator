@@ -54,6 +54,8 @@ static NSString *testDir = nil;
   sound = std::make_unique<Ambience>();
   if (!testing && [NSUserDefaults.standardUserDefaults objectForKey:@"park-scale"])
     engine->quality = clamp([NSUserDefaults.standardUserDefaults floatForKey:@"park-scale"], 1.f, 1.5f);
+  if (!testing)
+    engine->drops.enabled = ![NSUserDefaults.standardUserDefaults boolForKey:@"park-dry-lens"];
   hud = [[Overlay alloc] initWithFrame:self.bounds];
   hud.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   hud.park = self;
@@ -184,6 +186,12 @@ static NSString *testDir = nil;
     case Less:
       a.volume = clamp(a.volume + (action == More ? .1f : -.1f), 0.f, 1.f);
       a.enabled = a.volume > .01;
+      break;
+    case Droplets:
+      e.drops.enabled = !e.drops.enabled;
+      e.drops.clear();
+      if (!testing)
+        [NSUserDefaults.standardUserDefaults setBool:!e.drops.enabled forKey:@"park-dry-lens"];
       break;
     case Bird:
       a.birds = !a.birds;
@@ -321,6 +329,10 @@ static NSString *testDir = nil;
   }
   keys.insert(k);
   switch (k) {
+  case 37:
+    engine->drops.clear();
+    engine->drops.grace = 1.3f;
+    break;
   case 15:
     if (engine->player.cycling)
       sound->ring();
@@ -366,7 +378,7 @@ static NSString *testDir = nil;
     p.zoom = lerp(p.zoom, lens, 1. - expf(-15 * dt));
     p.move(e.land, dt, down(13) + down(126) - down(1) - down(125), down(2) - down(0),
            NSEvent.modifierFlags & NSEventModifierFlagShift, down(49));
-    e.time += dt;
+    e.advance(dt);
     ui.intro -= dt;
     ui.toast -= dt;
     if (ui.hasGoal && simd_distance(ui.goal, V2{p.x, p.z}) < 6) {
@@ -375,7 +387,7 @@ static NSString *testDir = nil;
     }
   }
   if (!testing && running && self.window.isKeyWindow)
-    sound->update(e, dt);
+    sound->update(e, dt, ui.page != 0);
   if (taking) {
     taking = false;
     [self save];
@@ -480,10 +492,16 @@ static NSString *testDir = nil;
     exit(2);
   if (view->ui.hit.size() < 6)
     exit(8);
-  if (!view->sound->roar || !view->sound->bell || !view->sound->coast)
+  if (!view->sound->spray || !view->sound->roar || !view->sound->bell || !view->sound->coast)
     exit(11);
   [view action:Bird];
   [view action:Bird];
+  [view action:Droplets];
+  if (e.drops.enabled)
+    exit(18);
+  [view action:Droplets];
+  if (!e.drops.enabled)
+    exit(19);
   [view action:Quality];
   if (e.quality < 1.4)
     exit(9);
@@ -542,6 +560,8 @@ static NSString *testDir = nil;
 
 int main(int argc, char **argv) {
   @autoreleasepool {
+    if (argc == 3 && strcmp(argv[1], "--weather-reel") == 0 && !isatty(fileno(stdout)))
+      return film(false, nil, argv[2]);
     if (argc == 2 && strcmp(argv[1], "--film") == 0 && !isatty(fileno(stdout)))
       return film(false, nil);
     if (argc == 3 && strcmp(argv[1], "--storyboard") == 0)
@@ -549,6 +569,119 @@ int main(int argc, char **argv) {
     if (argc > 2 && strcmp(argv[1], "--test") == 0) {
       testing = true;
       testDir = ns(argv[2]);
+    }
+    if (argc == 3 && strcmp(argv[1], "--elements") == 0) {
+      Engine e(MTLCreateSystemDefaultDevice(), NSBundle.mainBundle.resourcePath.UTF8String);
+      auto &p = e.player;
+      auto save = [&](std::string s) { e.capture(ns(std::string(argv[2]) + "/" + s + ".jpg"), 1920, 1080); };
+      auto advance = [&](int n) {
+        for (int i = 0; i < n; ++i)
+          e.advance(1. / 60);
+      };
+      p.spawn(e.land, 5);
+      if (e.conditions().spray > .001)
+        return 50;
+      advance(120);
+      if (e.drops.sequence)
+        return 51;
+      save("approach");
+      p.warp(e.land, 18133, 10632 - 17 * smooth(18107, 18155, 18133), 84, 9);
+      save("steps");
+      p.spawn(e.land, 8);
+      auto near = e.conditions();
+      if (near.spray < .15 || near.facing < .72)
+        return 52;
+      advance(210);
+      if (!e.drops.sequence)
+        return 53;
+      save("spray");
+      unsigned count = e.drops.sequence;
+      auto front = e.conditions();
+      p.yaw += M_PI;
+      auto back = e.conditions();
+      if (back.facing > front.facing * .18 || fabsf(back.spray - front.spray) > .001)
+        return 54;
+      p.yaw -= M_PI;
+      e.drops.clear();
+      save("wiped");
+      e.drops.enabled = false;
+      advance(120);
+      if (count != e.drops.sequence)
+        return 55;
+      p.pitch = -.235f;
+      p.yaw = 2.16f;
+      save("granite");
+      fprintf(stderr, "Spray %.3f facing %.3f -> %.3f, %u impacts in 3.5 s\n", front.spray, front.facing,
+              back.facing, count);
+      e.drops.enabled = true;
+      p.spawn(e.land, 2);
+      p.pitch = -.14f;
+      float high = 0, low = 1;
+      for (int j = 0; j < 720; ++j) {
+        e.advance(1. / 60);
+        auto a = e.conditions();
+        high = std::max(high, a.gust);
+        low = std::min(low, a.gust);
+        if (j % 180 == 0)
+          save("grass" + std::to_string(j / 180));
+      }
+      fprintf(stderr, "Meadow gust range %.3f to %.3f\n", low, high);
+      if (high - low < .52)
+        return 56;
+      p.pitch = -.75f;
+      save("meadow");
+      p.warp(e.land, 6631, 11898, 231, 18);
+      save("canopy");
+      advance(88);
+      save("canopy2");
+      p.spawn(e.land, 4);
+      for (int i = 0; i < 600; i++) {
+        e.scatter();
+        p.move(e.land, 1.f / 60, 1, 0, false);
+        e.advance(1. / 60);
+        if (p.immersed && p.depth > .18f)
+          break;
+      }
+      fprintf(stderr, "At the water x %.2f z %.2f depth %.2f, %u contacts\n", p.x, p.z, p.depth,
+              p.contactIndex);
+      if (!p.immersed || !p.contactIndex)
+        return 57;
+      p.pitch = -1.37;
+      for (int i = 0; i < 30; i++) {
+        p.move(e.land, 1.f / 60, 0, 0, false);
+        e.advance(1. / 60);
+      }
+      save("ripples");
+      p.spawn(e.land, 7);
+      if (p.contactIndex)
+        return 58;
+      advance(90);
+      save("village");
+      p.warp(e.land, 15780, 9472, 47, 2);
+      save("tents");
+      e.weather = 2;
+      e.refresh = true;
+      p.spawn(e.land, 7);
+      p.yaw = rad * 90.f;
+      for (int i = 0; i < 232; i++) {
+        e.scatter();
+        p.move(e.land, 1.f / 60, 1, 0, false);
+        e.advance(1. / 60);
+      }
+      p.yaw = -90 * rad;
+      p.pitch = -.9f;
+      save("footprints");
+      p.pitch = .03f;
+      save("snow");
+      e.weather = 0;
+      e.refresh = true;
+      p.warp(e.land, 6631, 11898, 218, 24);
+      save("sun");
+      p.warp(e.land, 15605, 9474, 265, 6);
+      e.weather = 1;
+      e.refresh = true;
+      save("rays");
+      return 0;
     }
     if (argc == 2 && strcmp(argv[1], "--continuity") == 0) {
       // Cross a cell boundary by two millimetres with wind and animation frozen.
@@ -563,15 +696,28 @@ int main(int argc, char **argv) {
       desc.usage = MTLTextureUsageRenderTarget;
       auto out = [e.gpu newTextureWithDescriptor:desc];
       vector<uint8_t> a(w * h * 4), b(w * h * 4);
-      float worst = 0;
-      for (int i = 0; i < 12; i++)
+      float worst = 0, fixed = 0;
+      for (int i = 0; i < 16; i++)
         @autoreleasepool {
           float x = i < 8 ? 6605 + 10 * i : 15695 + (i - 8) * 10;
           float z = i < 8 ? 11898 : 9473;
-          e.player.warp(e.land, x, z, i < 8 ? 55 + i * 9 : 90, i % 2 ? -20 : -5);
-          auto sample = [&](float offset, vector<uint8_t> &pixels) {
+          if (i >= 12) {
+            auto &s = spots[i < 14 ? 2 : 8];
+            x = floorf(s.x / 10) * 10 + 5 + (i % 2 == 0 ? 0 : -10);
+            z = s.z;
+          }
+          e.player.warp(e.land, x, z,
+                        i < 8    ? 55 + i * 9
+                        : i < 12 ? 90
+                        : i < 14 ? 332
+                                 : 110,
+                        i % 2 ? -20 : -5);
+          auto sample = [&](float offset, vector<uint8_t> &pixels, bool hold = false) {
             e.player.x = x + offset;
-            auto cmd = e.render(out);
+            e.scatter();
+            if (hold)
+              e.player.x = x;
+            auto cmd = e.render(out, nil, false);
             [cmd waitUntilCompleted];
             if (cmd.error)
               fail(cmd.error.localizedDescription);
@@ -585,18 +731,26 @@ int main(int argc, char **argv) {
           sample(.001f, b);
           if (center == e.lastX)
             return 42;
-          int changed = 0;
-          for (int k = 0; k < w * h; k++)
-            if (abs(int(a[4 * k + 1]) - int(b[4 * k + 1])) > 40)
-              changed++;
-          worst = std::max(worst, 100.f * changed / (w * h));
+          auto difference = [&]() {
+            int changed = 0;
+            for (int k = 0; k < w * h; k++)
+              if (abs(int(a[4 * k + 1]) - int(b[4 * k + 1])) > 40)
+                changed++;
+            return 100.f * changed / (w * h);
+          };
+          worst = std::max(worst, difference());
+          // Keep camera, light, and time identical across the two cell populations.
+          sample(.001f, b, true);
+          sample(-.001f, a, true);
+          fixed = std::max(fixed, difference());
         }
-      printf("12 cell crossings, max %.3f%% pixels with green-channel change >40/255\n", worst);
-      return worst > 2.f ? 43 : 0;
+      printf("16 cell crossings, max %.3f%% at 2 mm, %.3f%% fixed eye (green change >40/255)\n", worst,
+             fixed);
+      return worst > 2.f || fixed > .5f ? 43 : 0;
     }
     if (argc == 2 && strcmp(argv[1], "--benchmark") == 0) {
       Engine e(MTLCreateSystemDefaultDevice(), NSBundle.mainBundle.resourcePath.UTF8String);
-      for (int i : {0, 1, 2, 4, 6}) {
+      for (int i : {0, 1, 2, 4, 6, 8}) {
         e.player.spawn(e.land, i);
         Texture color = e.target(2560, 1080, finalFormat);
         double gpu = 0, total = 0;
@@ -604,7 +758,7 @@ int main(int argc, char **argv) {
         for (int j = 0; j < 126; j++)
           @autoreleasepool {
             double start = CACurrentMediaTime();
-            e.time += 1. / 60;
+            e.advance(1. / 60);
             e.player.move(e.land, 1.f / 60, 1, 0, true);
             Command cmd = e.render(color);
             [cmd waitUntilCompleted];
@@ -655,7 +809,7 @@ int main(int argc, char **argv) {
       for (int i = 0; i < 1200; i++) {
         e.scatter();
         e.player.move(e.land, 1.f / 60, 1, 0, true);
-        e.time += 1. / 60;
+        e.advance(1. / 60);
         if (i == 10 && e.player.grounded)
           return 5;
       }

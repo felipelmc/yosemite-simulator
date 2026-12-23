@@ -9,7 +9,9 @@ inline Color ink(float rgb, int a = 100) {
                               blue:(c & 255) / 255.
                              alpha:a * .01];
 }
-inline NSRect box(float x, float y, float w, float h) { return NSMakeRect(x, y, w, h); }
+inline NSRect box(float x, float y, float w, float h) {
+  return NSMakeRect(x, y, w, h);
+}
 inline void fill(NSRect r, Color c, float radius = 0, Color line = nil) {
   NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius];
   [c setFill];
@@ -88,6 +90,7 @@ enum Action {
   Fullscreen,
   Guide,
   Recenter,
+  Droplets,
   Cycle,
   Spot = 40
 };
@@ -247,15 +250,16 @@ struct UI {
     label(@"EXPLORAÇÃO LIVRE", x, y + 46, 300, 10, ink(0xfedba5), false, false, 2);
     NSArray *keys = @[
       @"W A S D", @"Shift", @"Espaço", @"E", @"Mouse", @"B  /  Roda", @"M  /  1 a 9", @"C  /  H", @"T  /  F",
-      @"Esc"
+      @"L", @"Esc"
     ];
     NSArray *desc = @[
       @"Caminhar", @"Correr", @"Pular ou frear", @"Montar ou descer da bicicleta",
       @"Clique para olhar livremente", @"Binóculos e zoom", @"Mapa e viagem rápida",
-      @"Fotografar e ocultar painel", @"Clima e tela cheia", @"Soltar o mouse ou pausar"
+      @"Fotografar e ocultar painel", @"Clima e tela cheia", @"Limpar gotas da lente",
+      @"Soltar o mouse ou pausar"
     ];
-    float row = (height - 179) / 10;
-    for (int i = 0; i < 10; i++) {
+    float row = (height - 179) / 11;
+    for (int i = 0; i < 11; i++) {
       label(keys[i], x, y + 86 + i * row, 88, 13, ink(0xffdfae));
       label(desc[i], x + 86, y + 86 + i * row, 212, 13, ink(0xf1f4ef));
     }
@@ -272,7 +276,9 @@ struct UI {
          a.enabled ? [NSString stringWithFormat:@"Som   %.0f%%", a.volume * 100] : @"Desligado", Sound);
     pill(r + 191, y + 192, 48, @"+", More);
     pill(r, y + 246, 239, a.birds ? @"Aves   ·   Ocasionais" : @"Aves   ·   Desligadas", Bird);
-    pill(r, y + 302, 239, @"Mapa e viagem rápida", Map);
+    pill(r, y + 296, 239, e.drops.enabled ? @"Gotas na lente   ·   Sim" : @"Gotas na lente   ·   Não",
+         Droplets);
+    pill(r, y + 346, 239, @"Mapa e viagem rápida", Map);
     pill(x, y + height - 91, 161, @"Continuar", Close, true);
     label(@"Metal    /    Apple silicon", x + 184, y + height - 80, 256, 11, ink(0xb2c9c2));
   }

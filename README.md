@@ -1,12 +1,22 @@
 # Yosemite Simulator
 
-[Português](LEIA-ME.md) · [Download for Mac](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.1.0/Yosemite-2.1-macOS-arm64.zip) · [Watch the 54-second demo](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.1.0/Yosemite-Simulator.mp4) · [All releases](https://github.com/felipelmc/yosemite-simulator/releases)
+[Português](LEIA-ME.md) · [Download for Mac](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.2.0/Yosemite-2.2-macOS-arm64.zip) · [Wind and water · 36 s](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.2.0/Yosemite-2.2.mp4) · [Valley tour · 54 s](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.1.0/Yosemite-Simulator.mp4) · [All releases](https://github.com/felipelmc/yosemite-simulator/releases)
 
-[![Sunlight on the granite walls of Yosemite Valley, rendered at Tunnel View](capturas/v2.1/tunnel-view.jpg)](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.1.0/Yosemite-Simulator.mp4)
+[![A view from the granite steps below Vernal Fall, rendered in the Mac app](capturas/v2.2/steps.jpg)](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.2.0/Yosemite-2.2.mp4)
 
 When I went to California, heavy snow kept me from visiting Yosemite. I kept wondering what it would feel like to stand under those cliffs, hear the falls and walk into the trees. So I built a way in.
 
 Yosemite Simulator is a first-person exploration game for Apple Silicon Macs. Walk off the trail, ride through Curry Village, or follow the sound of the Merced River. There’s no timer or prescribed route. Everything runs offline. The interface is in Brazilian Portuguese.
+
+## Wind and water · 2.2
+
+Start at **3** and look down. Watch the breeze travel across the meadow before it reaches the branches. Walk through the grass and turn around to see the stems spring back. At **5**, walk straight into the shallows. The ripples follow your footsteps, even with the sound muted.
+
+At **9**, look across the wet boulders toward Vernal Fall. Face the spray, then turn away. The roar moves to the other side of your headphones. Water already on the lens keeps sliding. Press **L** to wipe it or switch off *Gotas na lente* in settings.
+
+![Snow between the cabins and tracks in Curry Village](capturas/v2.2/snow.jpg)
+
+Try **8** in daylight, press **T** twice and walk a few steps. Turn around. The snow that once kept me from seeing Yosemite now holds my footprints.
 
 ## A first visit
 
@@ -19,7 +29,7 @@ Yosemite Simulator is a first-person exploration game for Apple Silicon Macs. Wa
 
 ## Play
 
-The native build requires **macOS 14 or later** and **Apple Silicon**. Unzip the [Mac release](https://github.com/felipelmc/yosemite-simulator/releases/tag/v2.1.0), move `Yosemite.app` to Applications and open it. This is an ad hoc signed, unnotarized build. macOS may block a copy downloaded from the internet. You can also build it locally using the instructions below.
+The native build requires **macOS 14 or later** and **Apple Silicon**. Unzip the [Mac release](https://github.com/felipelmc/yosemite-simulator/releases/tag/v2.2.0), move `Yosemite.app` to Applications and open it. This is an ad hoc signed, unnotarized build. macOS may block a copy downloaded from the internet. You can also build it locally using the instructions below.
 
 The [portable web edition](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.1.0/Yosemite-Web.zip) runs in Chrome with WebGL 2. Unzip it and open `Yosemite.html`. It preserves the original seven photographic viewpoints and walking mode. The bicycle, cabins, close waterfall approach and higher-resolution terrain are exclusive to the native edition.
 
@@ -34,9 +44,10 @@ The [portable web edition](https://github.com/felipelmc/yosemite-simulator/relea
 | M | Place a destination marker or travel anywhere on the map |
 | B or scroll | Use binoculars or adjust zoom |
 | T · V | Change the weather or mute the sound |
+| L | Wipe the lens near a waterfall |
 | C | Save a photograph in `~/Pictures/Yosemite` |
 | F · H | Toggle fullscreen or hide the interface |
-| Esc | Release the cursor, then open settings for render scale, volume and birdsong |
+| Esc | Release the cursor, then open settings for render scale, volume, lens droplets and birdsong |
 
 ## How the valley works
 
@@ -70,13 +81,14 @@ out="$(mktemp -d)"
 game=./Yosemite.app/Contents/MacOS/Yosemite
 "$game" --render "$out"
 "$game" --test "$out"
+"$game" --elements "$out"
 "$game" --continuity
 "$game" --benchmark
 ```
 
-The checks capture the nine starting points, test movement to the waterfall, riding and braking, exercise the map and audio resources, and compare frames across 12 scenery cell boundaries. The benchmark measures GPU time offscreen at 2560 × 1080.
+The checks capture the nine starting points, test movement to the waterfall, riding and braking, exercise the map and audio resources, and compare frames across 16 scenery cell boundaries with a moving and a stationary camera. The elements test checks gust strength, spray exposure and water contact, then saves images of the effects. The benchmark measures six scenes offscreen at 2560 × 1080.
 
-Run `./scripts/demo.sh` with FFmpeg on your path to reproduce the video. The renderer records nine scripted passes at a fixed simulation step. FFmpeg adds titles and mixes the environmental recordings. The final video is 1920 × 1080 at 30 fps.
+Run `./scripts/weather-reel.sh` with Node.js and FFmpeg (with drawtext and libx264) to capture six scripted passes in Metal. The offline stereo mix uses the wind, exposure, direction and foot contacts recorded for every frame. `./scripts/demo.sh` records the longer valley tour with the current renderer. Both export 1920 × 1080 at 30 fps.
 
 For the TypeScript and Three.js edition, use Node.js 24 and `npm ci`, then `npm run dev`. Run `npm test` with Chrome installed to build and test the offline HTML file.
 
@@ -84,7 +96,7 @@ For the TypeScript and Three.js edition, use Node.js 24 and `npm ci`, then `npm 
 
 ## Credits
 
-This is an independent project. The National Park Service provided park references and field recordings. Additional assets come from the USGS, Wikimedia Commons, Mapzen and [Poly Haven](https://polyhaven.com/license). The demo includes adapted photography by Nitesh Aggerwal, Steffen Schmitz, Quentin Dr and Thomas Wolf (www.foto-tw.de), and wind recorded by Robert EA Harvey. The video edit is available under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+This is an independent project. The National Park Service provided park references and field recordings. Additional assets come from the USGS, Wikimedia Commons, Mapzen and [Poly Haven](https://polyhaven.com/license). The two films draw on photography by Nitesh Aggerwal, Steffen Schmitz, Jarek Tuszyński, Quentin Dr and Thomas Wolf (www.foto-tw.de), and wind recorded by Robert EA Harvey. Both edits are available under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 
 See the [full asset credits and licenses](public/fontes.txt), [photo metadata](public/images/credits.json) and [software notices](public/licenses) for individual terms, original sources and adaptations.
 

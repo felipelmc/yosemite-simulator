@@ -8,7 +8,8 @@ constexpr sampler tex(coord::normalized, address::clamp_to_edge, filter::linear,
 constexpr sampler lin(coord::normalized, address::clamp_to_edge, filter::linear);
 struct Frame {
   float4 eye, forward, right, up, light, haze, sun, photo, exposure, params, shadowX, shadowY, shadowZ,
-      anchor;
+      anchor, flow, phase, pool, visitor;
+  float4 contacts[12], prints[12];
 };
 struct Instance {
   float4 pos, info;
@@ -27,7 +28,8 @@ struct Screen {
 };
 float3 shadowCoord(float3 p, constant Frame &f) {
   float3 d = p - f.anchor.xyz;
-  return float3(dot(f.shadowX.xyz, d), dot(f.shadowY.xyz, d), dot(f.shadowZ.xyz, d));
+  return float3(dot(f.shadowX.xyz, d) + f.shadowX.w, dot(f.shadowY.xyz, d) + f.shadowY.w,
+                dot(f.shadowZ.xyz, d));
 }
 float4 project(float3 p, constant Frame &f) {
   if (f.params.x == 2.) {
@@ -62,6 +64,41 @@ float noise2(float2 p) {
   return mix(mix(hash2(q), hash2(q + float2(1, 0)), v.x), mix(hash2(q + float2(0, 1)), hash2(q + 1), v.x),
              v.y);
 }
+// Same travelling fronts as Air::strengthAt. Evaluate at the plant root, never
+// at the camera. Long stems respond with a delay, new shoots move more freely.
+float gustAt(float2 q, constant Frame &f, float lag = 0.) {
+  float3 phase = f.phase.xyz - lag * float3(.88, 1.68, 3.17);
+  float v = .54 + .32 * sin(dot(q, float2(.115, .05)) + phase.x) +
+            .19 * sin(dot(q, float2(.231, .038)) + phase.y) +
+            .095 * sin(dot(q, float2(.334, .239)) + phase.z);
+  return smoothstep(.07, 1.04, v);
+}
+float2 crownLean(float2 root, float height, float seed, constant Frame &f) {
+  float gust = gustAt(root, f, .43 + seed * .25);
+  float t = f.eye.w * (1.28 + .38 * seed) + dot(root, float2(.26, .14));
+  float2 crosswind = float2(-f.flow.y, f.flow.x);
+  float bend = .003 + .023 * gust + .006 * sin(t - .76) + .002 * sin(t * 2.32);
+  return height * f.flow.z * (f.flow.xy * bend + crosswind * (.003 + .003 * gust) * sin(t + 1.96));
+}
+float2 partGrass(float2 q, constant Frame &f) {
+  float2 delta = q - f.visitor.xy;
+  if (dot(delta, delta) > 49.)
+    return float2(0);
+  float force = (1. - smoothstep(.08, .73, length(delta))) * f.visitor.z * f.visitor.w;
+  float2 axis = delta;
+  for (uint i = 0; i < 12; i++) {
+    float4 c = f.contacts[i];
+    if (c.z > 1.55 || c.w == 0.)
+      continue;
+    float2 r = q - c.xy;
+    float impulse = abs(c.w) * (1. - smoothstep(.02, .58, length(r))) * (1. - smoothstep(.05, 1.55, c.z));
+    if (impulse > force) {
+      axis = r;
+      force = impulse;
+    }
+  }
+  return axis * (force / max(.12, length(axis)));
+}
 float luma(float3 c) { return dot(c, float3(.258, .651, .091)); }
 float3 fogged(float3 rgb, float3 p, constant Frame &f, float atten = 1.) {
   float3 v = p - f.eye.xyz;
@@ -74,10 +111,51 @@ float3 fogged(float3 rgb, float3 p, constant Frame &f, float atten = 1.) {
 }
 float3 environment(float3 d, constant Frame &f, texture2d<float> sky) {
   float2 uv = float2(.6 + (atan2(d.x, -d.z) - f.light.w) / (2 * PI), .5 - asin(clamp(d.y, 0., 1.)) / PI);
+  uv.x += f.eye.w * .00019;
   float3 cloud = sky.sample(tile, uv).rgb;
   float a = clamp(dot(d, f.light.xyz), 0., 1.);
   float3 glow = (pow(a, 100.) * .13 + pow(a, 800.) * .38 + smoothstep(.999935, .999989, a) * 3.2) * f.sun.rgb;
   return mix(f.haze.rgb, cloud * 1.22, smoothstep(-.065, .154, d.y)) + glow;
+}
+// Approximate lingering water with a delayed wind sample. It depends on the
+// surface orientation and the impact point, independently of the visitor.
+float moisture(float3 p, float3 n, constant Frame &f) {
+  float3 r = p - f.pool.xyz;
+  float range = clamp(f.pool.w * .05, .60, 1.1);
+  float dist = length(r.xz);
+  if (dist > 96. || abs(r.y) > 55.)
+    return 0.;
+  float2 radial = r.xz / max(.5, dist);
+  float carry = saturate(dot(f.flow.xy, radial));
+  float slope = saturate(dot(n, normalize(float3(-radial.x, .45, -radial.y))));
+  float sweep = gustAt(p.xz, f, 1.54) * .11 + .89;
+  float veil = (1. - smoothstep(18. * range, (62. + 18. * carry) * range, dist)) *
+               (1. - smoothstep(13., 47., abs(r.y)));
+  float patch = noise2(p.xz * .58 + p.y * float2(.23, .35));
+  return saturate(veil * (.56 + .41 * slope + .33 * saturate(n.y) + patch * .33) * sweep);
+}
+float3 wetRock(float3 base, float3 p, float3 n, float wet, float sun, float stone, constant Frame &f,
+               texture2d<float> sky) {
+  if (wet < .002)
+    return base;
+  float3 view = normalize(f.eye.xyz - p);
+  float2 q = float2(p.x * .69 - p.z * .8, p.x * .31 + p.z * .71 + p.y);
+  float grains = noise2(q * 6.6);
+  float lines = noise2(q * float2(8., 1.9) + float2(grains * .32, f.eye.w * .31));
+  float coverage = saturate(wet * (.89 + .22 * grains + .15 * lines)) * (1. - .65 * f.exposure.z);
+  // Sky reflection at grazing angles, interrupted by the grain of the granite.
+  float polish = stone * smoothstep(.21, .74, coverage) * (.59 + .49 * lines);
+  float grit = hash2(floor(q * 226.));
+  float3 micro = normalize(n + float3(grains - .5, grit - .5, lines - .5) * .124);
+  float3 reflection = reflect(-view, micro);
+  float exposure = smoothstep(-.18, .46, reflection.y);
+  float fresnel = .028 + .46 * pow(1. - saturate(dot(view, micro)), 4.);
+  float3 reflected = environment(reflection, f, sky);
+  float3 skyshine = mix(f.haze.rgb * .18, min(reflected, float3(1.15)), exposure * .74);
+  float sunspot = pow(saturate(dot(f.light.xyz, reflection)), 164.) * sun * (.35 + .52 * grit);
+  float3 film = skyshine * (fresnel + .045) + sunspot * f.sun.rgb * .49;
+  float rain = pow(saturate(lines * .82 + grains * .44), 11.) * saturate(n.y) * .087;
+  return base * (1. - coverage * float3(.56, .515, .465)) + polish * (film + rain);
 }
 vertex Screen fullscreen(uint id [[vertex_id]]) {
   float2 uv = float2((id << 1) & 2, id & 2);
@@ -119,9 +197,9 @@ fragment half4 landFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)]]
                             texture2d<float> cliff [[texture(6)]], texture2d<float> rock [[texture(7)]],
                             texture2d<float> photo [[texture(14)]], texture2d<float> guide [[texture(15)]],
                             depth2d<float> shadow [[texture(16)]], texture2d<float> straw [[texture(20)]],
-                            texture2d<float> canopy [[texture(24)]], texture2d<float> earth [[texture(25)]],
-                            texture2d<float> earthN [[texture(26)]],
-                            texture2d<float> litter [[texture(27)]]) {
+                            texture2d<float> roots [[texture(31)]], texture2d<float> canopy [[texture(24)]],
+                            texture2d<float> earth [[texture(25)]], texture2d<float> earthN [[texture(26)]],
+                            texture2d<float> litter [[texture(27)]], texture2d<float> sky [[texture(13)]]) {
   float3 p = in.world, n = normalize(in.n);
   float2 q = p.xz;
   float d = distance(p, f.eye.xyz);
@@ -173,6 +251,13 @@ fragment half4 landFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)]]
       float2 grad = relief.xy * (.54 + .43 * dirtMask);
       n = normalize(n + float3(grad.x, 0., -grad.y) * near * (1. - wall) * (1. - .92 * f.exposure.z));
       soil *= .81 + .22 * relief.z;
+      if (d < 15.) {
+        float2 at = .5 + ((p.xz - f.anchor.xz) * 24. + .5) / 1024.;
+        float m = roots.sample(lin, at).r;
+        float2 shift = .086 * f.flow.xy * gustAt(p.xz, f);
+        float cast = roots.sample(lin, at + (f.light.xz * .17 - shift) * 24. / 1024.).r;
+        soil *= 1. - (.50 * m + .21 * cast * sun) * (1. - smoothstep(8., 15., d));
+      }
     }
     float bank = smoothstep(.005, .51, in.color.x);
     float shelf = smoothstep(1700., 2350., p.y);
@@ -193,6 +278,28 @@ fragment half4 landFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)]]
   land = mix(land, stone, wall * .89);
   float snow = f.exposure.z * smoothstep(.36, .91, n.y + .18 * crag + .13 * grain);
   land = mix(land, float3(.68, .745, .799) * (.83 + .26 * macro), snow * (1. - .31 * in.color.y));
+  // Shallow compacted snow. Tread orientation is frozen when contact occurs.
+  if (snow > .05 && d < 15.) {
+    float impression = 0.;
+    for (uint i = 0; i < 12; i++) {
+      float4 foot = f.contacts[i], mark = f.prints[i];
+      float2 off = p.xz - foot.xy;
+      if (mark.w == 0. || foot.w >= 0. || dot(off, off) > .11)
+        continue;
+      float2 footUV = float2(dot(off, mark.xy), dot(off, float2(mark.y, -mark.x)));
+      float tread = .83 + .17 * cos(footUV.y * 173. + abs(footUV.x) * 88.);
+      float shape;
+      if (mark.z > .5) {
+        shape = (1. - smoothstep(.021, .048, abs(footUV.x))) * (1. - smoothstep(.19, .29, abs(footUV.y)));
+      } else {
+        float toe = length((footUV - float2(0., .05)) / float2(.074, .128));
+        float heel = length((footUV + float2(0., .098)) / float2(.064, .065));
+        shape = 1. - smoothstep(.71, 1.12, min(heel, toe));
+      }
+      impression = max(impression, shape * tread * mark.w * (1. - smoothstep(12., 34., foot.z)));
+    }
+    land *= 1. - impression * float3(.55, .48, .417) * snow;
+  }
   float ndl = saturate(dot(n, f.light.xyz));
   float shade = visibility(p, n, f, shadow);
 
@@ -209,6 +316,18 @@ fragment half4 landFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)]]
     float2 delta = p.xz - float2(x, 9473. + side * 10.);
     if (a >= 0. && a < 10. && a != 6.)
       rgb += land * float3(1., .439, .11) * exp(-dot(delta, delta) * .082) * 1.53;
+  }
+  if (d < 155.) {
+    float spray = moisture(p, n, f);
+    float shore = smoothstep(.05, .38, in.color.x) * .9;
+    float wet = max(shore, spray);
+    if (wet > .001) {
+      wet *= 1. - smoothstep(110., 155., d);
+      float bedrock = max(wall, smoothstep(.14, .55, in.color.x));
+      float grit = smoothstep(.16, .76, noise2(q * .65) + .31 * grain);
+      float polish = mix(.17 + .35 * grit, 1., bedrock);
+      rgb = wetRock(rgb, p, n, wet, sun * shade, polish, f, sky);
+    }
   }
   // The lookup registers angular coordinates to a measured ridge. Only
   // exposed rock and distant forest receive photographic detail, never the sky.
@@ -254,7 +373,8 @@ fragment half4 landFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)]]
 constant float2 corners[6] = {{0, 0}, {0, 1}, {1, 0}, {1, 0}, {0, 1}, {1, 1}};
 vertex Out foliageVertex(uint id [[vertex_id]], uint idx [[instance_id]], constant Frame &f [[buffer(0)]],
                          device const Instance *objects [[buffer(1)]],
-                         device const Instance *vertices [[buffer(3)]], constant uint &kind [[buffer(2)]]) {
+                         device const Instance *vertices [[buffer(3)]], constant uint &kind [[buffer(2)]],
+                         device const Instance *trunks [[buffer(4)]]) {
   Instance ob = objects[idx];
   float3 base = ob.pos.xyz, p = base;
   float4 seed = ob.info;
@@ -272,7 +392,9 @@ vertex Out foliageVertex(uint id [[vertex_id]], uint idx [[instance_id]], consta
       angle += atan2(sin(relative), cos(relative)) * smoothstep(120., 182., d);
     }
     float width = h * (.35 + seed.y * .264);
-    float2 wind = float2(sin(t * 1.18 + base.z * .08), cos(t * .86 + base.x * .07)) * uv.y * uv.y * h * .0038;
+    float2 wind = 0;
+    if (d < 380. && uv.y > 0.)
+      wind = crownLean(base.xz, h, seed.y, f) * (1. - smoothstep(215., 380., d));
     p.xz += float2(cos(angle), -sin(angle)) * (uv.x - .5) * width + wind;
     p.y += h * (uv.y * 1.062 - .066) - min(17., d * .0027);
     float cut = 1. - smoothstep(5100., 7500., d);
@@ -303,6 +425,7 @@ vertex Out foliageVertex(uint id [[vertex_id]], uint idx [[instance_id]], consta
     w *= 1. - smoothstep(90., 139., d);
     n = normalize(float3(cos(theta), flare * .33, sin(theta)));
     p += float3(w * n.x, level, w * n.z);
+    p.xz += crownLean(base.xz, h, seed.y, f) * smoothstep(.065, 1.12, level / h);
     uv = float2(theta / PI, level * .53);
     tint = float4(1., .67 + seed.y * .48, 1., 1.);
   } else if (kind == 2) {
@@ -314,22 +437,81 @@ vertex Out foliageVertex(uint id [[vertex_id]], uint idx [[instance_id]], consta
         h * (.93 + .086 * sin(n.x * 6. + n.y * 7.4 + n.z * 5. + a) + .09 * sin(n.z * 4. - n.y * 6. + a));
     p += r * n * float3(1., seed.y, seed.z) * (1. - smoothstep(46., 80., d));
     tint = float4(.8 + seed.w * .52, 1, 1, 1);
+  } else if (kind == 10) {
+    // Three stem sections and twelve individual florets along the same bent stem.
+    // Petals keep their own surface normals when viewed from the side.
+    h *= 1. - smoothstep(13., 23., d);
+    if (h < .001)
+      return {project(p, f), p, n, tint, uv, clipPlane(p, f)};
+    float2 axis = float2(cos(a), sin(a));
+    float2 press = partGrass(base.xz, f);
+    float sway = gustAt(base.xz, f, .095);
+    float flutter = sin(t * (3.83 + seed.y) + dot(base.xz, float2(2.7, .61)));
+    float2 flex =
+        axis * (.045 + .24 * seed.y) + f.flow.xy * (.045 + .49 * sway + .12 * flutter * sway) + press * .83;
+    float bow = min(.64, .25 * dot(flex, flex) + .21 * length(press));
+    bool daisy = seed.w == 1., spike = seed.w == 2.;
+    uint panel = id / 6;
+    float item = float(panel) - 3.;
+    float along = panel < 3 ? (float(panel) + uv.y) / 3. : (daisy ? 1. : .745 + item * .023);
+    p.y += h * along * (1. - bow * along);
+    p.xz += flex * h * along * along;
+    float3 pigment = mix(float3(.069, .128, .018), float3(.25, .215, .078), seed.z);
+    if (panel < 3) {
+      float2 tangent = normalize(float2(f.eye.z - p.z, p.x - f.eye.x) + .001);
+      p.xz += tangent * (uv.x - .5) * h * (.016 - .007 * along);
+      n = normalize(float3(axis.x, .66, axis.y));
+      pigment *= .21 + .84 * along;
+    } else {
+      float angle = a + item * (daisy ? .523599 : 2.39996);
+      float2 radial = float2(cos(angle), sin(angle));
+      float s = uv.y, w = (uv.x - .5);
+      float reach = daisy ? .074 : spike ? .052 : .023;
+      float rise = daisy ? .019 : spike ? .04 : .076;
+      float width = daisy ? .036 : spike ? .039 : .017;
+      p.xz += h * (radial * (s * reach) +
+                   float2(-radial.y, radial.x) * w * width * (daisy ? .51 + .49 * s : 1. - .78 * s));
+      p.y += h * s * (rise - dot(flex, radial) * reach * .71);
+      n = normalize(float3(radial.x * rise, reach, radial.y * rise));
+      pigment = daisy   ? mix(float3(.71, .342, .022), float3(.92, .818, .554), smoothstep(.18, .46, s))
+                : spike ? mix(float3(.098, .057, .174), float3(.444, .317, .638), s)
+                        : mix(float3(.31, .196, .066), float3(.666, .52, .224), s);
+      pigment *= .68 + .45 * seed.y;
+    }
+    tint = float4(pigment, 1.);
   } else if (kind == 3) {
-    h *= 1. - (seed.w >= 1. ? smoothstep(12., 21., d) : smoothstep(24., 41., d));
+    uv.y = (float(id / 6) + uv.y) * .5;
+    h *= 1. - (seed.w >= 2.   ? smoothstep(8., 14., d)
+               : seed.w >= 1. ? smoothstep(12., 21., d)
+                              : smoothstep(24., 41., d));
     seed.w = fract(seed.w);
-    float sw = sin(t * 1.92 + base.z * .7 + base.x * .42) * .16;
-    float bend = (seed.y + sw) * uv.y * uv.y;
-    p.xz += float2(cos(a), sin(a)) * (uv.x - .5) * (.013 + seed.w * .026) * (1. - uv.y * .95) +
+    if (h < .001)
+      return {project(p, f), p, n, tint, uv, clipPlane(p, f)};
+    float gust = gustAt(base.xz, f);
+    float flutter = sin(t * 5.2 + dot(base.xz, float2(1.43, .81)) + seed.w * .78);
+    float2 press = partGrass(base.xz, f);
+    float2 push = f.flow.xy * ((.08 + .53 * gust + flutter * (.042 + .092 * gust)) * f.flow.z) + .85 * press;
+    float bend = seed.y * .79 * uv.y * uv.y;
+    p.xz += float2(cos(a), sin(a)) * (uv.x - .5) * (.009 + seed.w * .017) * (1. - uv.y * uv.y * .95) +
             float2(-sin(a), cos(a)) * bend * h;
-    p.y += uv.y * h * (1. - f.exposure.z * .76);
-    n = normalize(float3(-sin(a), .76, cos(a)));
+    float blade = h * (1. - f.exposure.z * .76);
+    p.xz += push * uv.y * uv.y * blade;
+    p.y += uv.y * blade * (1. - min(.76, .28 * dot(push, push) + .27 * length(press)) * uv.y);
+    n = normalize(float3(-sin(a) - push.x * uv.y, .76, cos(a) - push.y * uv.y));
     tint = float4(seed.z, .21 + uv.y * .96, 1., uv.y);
   } else if (kind == 4) {
+    Instance trunk = trunks[uint(seed.z)];
+    float rise = saturate((base.y - trunk.pos.y) / trunk.pos.w);
+    p.xz += crownLean(trunk.pos.xz, trunk.pos.w, trunk.info.y, f) * smoothstep(.065, 1.12, rise);
+    float branch = gustAt(base.xz, f, .22);
     float spread = h * uv.y;
     float across = h * (uv.x - .5) * .84;
     p.xz += float2(cos(a), sin(a)) * spread + float2(-sin(a), cos(a)) * across;
     p.y += h * uv.y * (seed.y + uv.y * .26 + .046 * sin(t * 2. + base.z)) + abs(across) * .25;
-    n = normalize(float3(cos(a) * .52, .76, sin(a) * .52));
+    float sway = branch * .128 + .045 * sin(t * 3.3 + base.y * 1.43 + a);
+    p.xz += spread * sway * f.flow.xy;
+    p.y -= spread * (branch - .28) * .088;
+    n = normalize(float3(cos(a) * .52, .76 + sway, sin(a) * .52));
     tint = float4(seed.z, seed.w, 1. - smoothstep(31., 55., d), uv.y);
   } else if (kind == 8) {
     float3 axis = normalize(seed.xyz - base);
@@ -346,6 +528,8 @@ vertex Out foliageVertex(uint id [[vertex_id]], uint idx [[instance_id]], consta
     uv = float2(mesh.pos.w, mesh.info.w);
     float2x2 rot = float2x2(cos(a), sin(a), -sin(a), cos(a));
     n = mesh.info.xyz;
+    if (kind == 5)
+      n = normalize(n / float3(1.27, seed.y * 1.27, seed.z * 1.11));
     n.xz = rot * n.xz;
     if (kind == 5) {
       local *= 1. - smoothstep(56., 80., d);
@@ -353,16 +537,27 @@ vertex Out foliageVertex(uint id [[vertex_id]], uint idx [[instance_id]], consta
       local *= float3(1.27, seed.y * 1.27, seed.z * 1.11);
       tint = float4(.88 + .48 * seed.w, 1, 1, 1);
     } else if (kind == 9) {
-      local.x += .018 * local.y * sin(p.x * .85 + 1.22 * t + local.y);
+
       local *= 1. - smoothstep(26., 39., d);
       tint = float4(seed.w, .76 + .6 * seed.z, 1., local.y);
     } else {
-      local.x += local.y * local.y * .25 * sin(t * 2. + base.x * .6 + base.z * .74);
+
       local *= 1. - smoothstep(23., 38., d);
       local.y *= 1. - .5 * f.exposure.z;
       tint = float4(seed.w, seed.z, 1., local.y);
     }
     local.xz = rot * local.xz;
+    if (kind >= 6 && local.y > .001) {
+      float gust = gustAt(base.xz, f, kind == 9 ? .25 : .08);
+      float shake = sin(dot(base.xz, float2(.94, .70)) + t * 4.18 + a * .5 + local.y);
+      float flex = kind == 9 ? .125 : kind == 6 ? .41 : .74;
+      float2 lean = flex * f.flow.z * f.flow.xy * (.13 + gust + .16 * shake);
+      if (kind != 9)
+        lean += partGrass(base.xz, f) * .96;
+      local.xz += lean * local.y * min(1., local.y * 1.9);
+      n = normalize(n + float3(lean.x, 0, lean.y) * local.y * .56);
+      local.y *= 1. - min(.61, .26 * dot(lean, lean));
+    }
     p += h * local;
   }
   return {project(p, f), p, n, tint, uv, clipPlane(p, f)};
@@ -404,7 +599,8 @@ fragment half4 foliageFragment(Out in [[stage_in]], constant Frame &f [[buffer(0
                                texture2d<float> boulder [[texture(21)]],
                                texture2d<float> fern [[texture(22)]], texture2d<float> grass [[texture(23)]],
                                depth2d<float> sm [[texture(16)]], texture2d<float> barkN [[texture(28)]],
-                               texture2d<float> sapling [[texture(30)]]) {
+                               texture2d<float> sapling [[texture(30)]], texture2d<float> sky [[texture(13)]],
+                               texture2d<float> dem [[texture(0)]], texture2d<float> route [[texture(1)]]) {
   float3 p = in.world, n = normalize(in.n), c;
   float3 aux = baked.sample(tex, p.xz / size).rgb;
   float sun = mix(aux.g, aux.b, f.exposure.y);
@@ -444,6 +640,10 @@ fragment half4 foliageFragment(Out in [[stage_in]], constant Frame &f [[buffer(0
       bright = .24 + .63 * abs(dot(n, f.light.xyz));
       trans = pow(saturate(dot(dir, f.light.xyz)), 3.) * .7;
     }
+  } else if (kind == 10) {
+    c = in.color.rgb;
+    bright = .34 + .63 * abs(dot(n, f.light.xyz));
+    trans = pow(saturate(dot(dir, f.light.xyz)), 3.) * .94;
   } else if (kind == 6 || kind == 7) {
     float4 plant = kind == 6 ? fern.sample(tex, in.uv) : grass.sample(tex, in.uv);
     if (plant.a < .39 + .6 * (1. - in.color.z))
@@ -470,14 +670,26 @@ fragment half4 foliageFragment(Out in [[stage_in]], constant Frame &f [[buffer(0
   } else {
     if (in.color.z < hash2(floor(in.position.xy)))
       discard_fragment();
-    c = mix(float3(.041, .087, .022), float3(.405, .298, .114), in.color.x) * in.color.y;
+    c = mix(float3(.024, .074, .009), float3(.441, .338, .117), in.color.x) * in.color.y;
     c = mix(c, float3(.41, .47, .52), f.exposure.z * .85);
+    c *= .86 + .19 * sin(in.uv.x * 3.14159) + .095 * in.uv.y;
     bright = .38 + abs(dot(n, f.light.xyz)) * .46;
     trans = pow(saturate(dot(dir, f.light.xyz)), 3.) * .78;
   }
   float shade = visibility(p, n, f, sm);
   float3 light = f.sun.rgb * sun * shade * (bright + trans) + float3(.35, .44, .56) * f.exposure.x;
   float3 result = c * light * (.63 + .55 * aux.r);
+  if (kind == 2 || kind == 5) {
+    float wet = moisture(p, n, f);
+    float river = route.sample(lin, p.xz / size).r;
+    if (river > .025) {
+      float surface = dem.sample(lin, p.xz / size).r * 4095.9375 - .49;
+      float salt = p.y - surface + noise2(p.xz * 3.6) * .073;
+      float damp = 1. - smoothstep(.11, .59 + wet * .65, salt);
+      wet = max(wet, damp * smoothstep(.025, .28, river));
+    }
+    result = wetRock(result, p, n, wet, sun * shade, 1., f, sky);
+  }
   if (kind == 0 || kind == 4) {
     result *= mix(float3(.73, .72, .79), float3(.46, .51, .55), smoothstep(125., 1070., d));
     result *= .67 + .52 * in.color.w;
@@ -500,6 +712,26 @@ fragment half4 waterFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)]
   rip += rock.sample(tile, uv * float2(.53, 1.1) + float2(-.042, .07) * t).gr;
   float wave = .55 * sin(3.41 * p.x + 4.3 * p.z + t * 2.) + .38 * cos(7. * p.x + 4.7 * p.z - t * 1.76);
   float2 g = (rip - .46) * .024 + float2(.003, .012) * wave;
+  float contact = 0;
+  float gust = gustAt(uv, f, .32);
+  g *= .64 + .81 * gust;
+  g += .009 * f.flow.xy * sin(dot(uv, float2(4.8, 1.3)) + t * 3.5) * gust;
+  // Contact rings are physical, so they also appear with the sound muted.
+  float bubbles = 0.;
+  if (distance(uv, f.visitor.xy) < 25.) {
+    for (uint j = 0; j < 12; j++) {
+      float4 c = f.contacts[j];
+      if (c.w <= 0. || c.z > 1.74)
+        continue;
+      float2 radial = uv - c.xy;
+      float reach = length(radial);
+      float s = reach - (.06 + c.z * (1.57 - .28 * c.z));
+      float amp = c.w * (1. - smoothstep(.03, 1.73, c.z)) * exp(-23. * s * s);
+      g += radial / max(reach, .02) * amp * .094 * sin(s * 33.);
+      contact += amp * (.42 + .52 * sin(s * 33.));
+      bubbles += amp * .32 * (1. - smoothstep(.12, .61, c.z));
+    }
+  }
   float3 v = p - f.eye.xyz;
   float d = length(v);
   v /= d;
@@ -516,11 +748,12 @@ fragment half4 waterFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)]
   float3 n = normalize(cross(dfdx(p), dfdy(p)));
   float shallow = 1. - smoothstep(.4, .92, in.color.x);
   float sun = visibility(p, float3(0, 1, 0), f, sm);
-  float3 bed =
-      mix(float3(.007, .047, .046), rock.sample(tile, uv * .43 + g).rgb * .76, shallow) * (.57 + sun * .52);
+  float3 bed = mix(float3(.007, .047, .046), rock.sample(tile, uv * .43 + g * .34).rgb * .76, shallow) *
+               (.57 + sun * .52);
   float fresnel = .085 + .86 * pow(1. - abs(v.y), 3.4);
-  float3 c = mix(bed, env, fresnel) + sun * f.sun.rgb * pow(saturate(dot(f.light.xyz, r)), 720.);
-  float rapid = smoothstep(.008, .43, 1. - abs(n.y));
+  float3 c = mix(bed, env, saturate(fresnel + contact * .19)) +
+             sun * f.sun.rgb * pow(saturate(dot(f.light.xyz, r)), 720.);
+  float rapid = smoothstep(.008, .43, 1. - abs(n.y)) * smoothstep(.61, .87, in.color.x);
   float torrent = 1. - smoothstep(61., 113., length(p.xz - float2(18163., 10632.)));
   c = mix(c, float3(.28, .335, .372) * (.33 + 1.61 * rip.r), rapid);
   if (torrent > .001) {
@@ -537,7 +770,17 @@ fragment half4 waterFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)]
     float3 rush = mix(current, white, foam) * (.46 + .54 * sun) * mix(1., .49, f.exposure.y);
     c = mix(c, rush, torrent);
   }
-  return half4(half3(fogged(c, p, f)), 1);
+  float2 impact = p.xz - f.pool.xz;
+  float reach = length(impact);
+  if (reach < f.pool.w * 1.56) {
+    float splash =
+        (1. - smoothstep(.15, 1.54, reach / f.pool.w)) * (1. - smoothstep(4., 11., abs(p.y - f.pool.y)));
+    float eddy = noise2(impact * 2.1 + sin(impact.yx * 2. + t * 2.) * .38 - t * .93);
+    float ring = .5 + .5 * sin(reach * 4.8 - t * 5.3 + 2.44 * eddy);
+    bubbles += splash * (.35 + .62 * eddy + .21 * ring);
+  }
+  c = mix(c, float3(.68, .815, .842) * (.84 + .53 * rip.r), saturate(bubbles));
+  return half4(half3(fogged(c, p, f)), half(smoothstep(.415, .575, in.color.x)));
 }
 struct Stream {
   float4 pos, uv;
@@ -546,6 +789,8 @@ vertex Out streamVertex(uint id [[vertex_id]], constant Frame &f [[buffer(0)]],
                         device const Stream *vertices [[buffer(1)]]) {
   Stream b = vertices[id];
   float3 p = b.pos.xyz;
+  float gust = gustAt(p.xz, f, b.uv.y * .72);
+  p.xz += f.flow.xy * b.uv.y * b.uv.y * gust * (1.43 + .81 * b.uv.z);
   return {project(p, f), p, float3(0, 1, 0), float4(b.uv.z), b.uv.xy, clipPlane(p, f)};
 }
 fragment half4 streamFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)]],
@@ -571,8 +816,38 @@ fragment half4 streamFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)
   c *= (.49 + .43 * f.exposure.x) * (1. - .38 * f.exposure.y);
   return half4(half3(fogged(c, in.world, f)), half(saturate(opacity)));
 }
+// Integrate only light passing between the crowns, clipped at the first
+// visible surface. A quarter-resolution pass keeps the forest affordable.
+fragment half shaftFragment(Screen in [[stage_in]], constant Frame &f [[buffer(0)]],
+                            texture2d<float> baked [[texture(3)]], depth2d<float> sm [[texture(16)]],
+                            depth2d<float> depth [[texture(19)]], texture2d<float> canopy [[texture(24)]]) {
+  float2 clip = (in.uv - .5) * float2(2., -2.);
+  float3 ray = f.forward.xyz + f.right.xyz * clip.x / f.right.w + f.up.xyz * clip.y / f.up.w;
+  float range = min(66., length(ray) * .14 / max(.00001, depth.sample(lin, in.uv)));
+  ray = normalize(ray);
+  float m = saturate(dot(ray, f.light.xyz));
+  if (range < 1. || m < .12 || f.exposure.z > .5)
+    return half(0.);
+  float3 start = shadowCoord(f.eye.xyz, f);
+  float3 extent = shadowCoord(f.eye.xyz + ray * range, f) - start;
+  constexpr sampler pc(coord::normalized, address::clamp_to_edge, filter::linear, compare_func::less_equal);
+  float flux = 0.;
+  float jitter = fract(52.982 * fract(dot(in.position.xy, float2(.06711056, .00583715))));
+  for (int i = 0; i < 18; i++) {
+    float t = (float(i) + jitter) / 18.;
+    float3 tc = start + extent * t;
+    float2 p = f.eye.xz + ray.xz * (range * t);
+    float crown = canopy.sample(lin, .5 + (p - f.anchor.xz) / 512.).r;
+    float3 ao = baked.sample(tex, p / size, level(1)).rgb;
+    float energy = mix(ao.g, ao.b, f.exposure.y) * smoothstep(.007, .21, crown);
+    float light = sm.sample_compare(pc, tc.xy * float2(.5, -.5) + .5, tc.z + .4998);
+    flux += light * energy * (1. - .58 * t);
+  }
+  return half(flux * (range / 18.) * .0044 * (.15 + .85 * m * m) * smoothstep(.12, .68, m));
+}
 fragment half4 finish(Screen in [[stage_in]], constant Frame &f [[buffer(0)]],
-                      texture2d<float> frame [[texture(18)]], depth2d<float> depth [[texture(19)]]) {
+                      texture2d<float> frame [[texture(18)]], depth2d<float> depth [[texture(19)]],
+                      texture2d<float> rays [[texture(20)]]) {
   float2 uv = in.uv;
   float2 px = 1. / float2(frame.get_width(), frame.get_height());
   float3 c = frame.sample(lin, uv).rgb;
@@ -594,20 +869,18 @@ fragment half4 finish(Screen in [[stage_in]], constant Frame &f [[buffer(0)]],
                  frame.sample(lin, uv + float2(0, px.y)).rgb + frame.sample(lin, uv - float2(0, px.y)).rgb;
   float edge = abs(luma(c) - luma(local) * .25);
   c = max(float3(0.), mix(c + (c - local * .25) * .138, (c * .60 + local * .10), smoothstep(.05, .16, edge)));
+  float shaft = rays.sample(lin, uv).r;
+  if (shaft > .00001) {
+    float2 blur = px * 3.5;
+    shaft = .32 * shaft + .17 * (rays.sample(lin, uv + blur).r + rays.sample(lin, uv - blur).r +
+                                 rays.sample(lin, uv + float2(blur.x, -blur.y)).r +
+                                 rays.sample(lin, uv + float2(-blur.x, blur.y)).r);
+    c += f.sun.rgb * shaft * smoothstep(.62, 3., z0);
+  }
   c *= 1.05 - .36 * dot(uv - .5, uv - .5);
   float3 toned = c * (1.63 * c + .246) / (c * (1.52 * c + .89) + .228);
   toned = pow(max(float3(0.), toned), float3(1.04, 1.025, 1.012));
   toned = mix(float3(luma(toned)), toned, 1.035);
-  if (f.exposure.z > .5) {
-    for (int i = 0; i < 3; i++) {
-      float2 v = uv * float2(41., 26.) * (1. + i * .72);
-      v.x += sin(uv.y * 3.8 + f.eye.w * .5 + i) * 1.25 - f.eye.w * .86 + f.photo.w;
-      v.y -= f.eye.w * (1.68 + i * .32);
-      float2 q = floor(v);
-      float2 r = fract(v) - .16 - .68 * float2(hash2(q), hash2(q + 6.31));
-      toned += float3(.66, .71, .8) * (1. - smoothstep(.014, .075, length(r))) * step(.75, hash2(q + 81.));
-    }
-  }
   return half4(half3(saturate(toned)), 1);
 }
 struct Detail {
@@ -637,7 +910,8 @@ vertex Out detailVertex(uint id [[vertex_id]], constant Frame &f [[buffer(0)]],
 fragment void detailDepth() {}
 fragment half4 detailFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)]],
                               texture2d<float> boards [[texture(29)]], texture2d<float> baked [[texture(3)]],
-                              texture2d<float> rock [[texture(7)]], depth2d<float> sm [[texture(16)]]) {
+                              texture2d<float> rock [[texture(7)]], depth2d<float> sm [[texture(16)]],
+                              texture2d<float> sky [[texture(13)]]) {
   float3 p = in.world, view = normalize(f.eye.xyz - p), n = in.n;
   if (dot(n, view) < 0.)
     n = -n;
@@ -655,12 +929,19 @@ fragment half4 detailFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)
     if (abs(n.y) > .66)
       col *= .55;
   } else if (material == 2) {
-    float fold = sin(uv.x * 31. + noise2(uv * float2(4., .7)) * 3.);
+    float ripple = gustAt(p.xz, f) * sin(f.eye.w * 2.7 + uv.x * 6. + p.y * 2.9);
+    float fold = sin(uv.x * 31. + noise2(uv * float2(4., .7)) * 3. + ripple * .86);
     col *= .84 + .06 * fold + .1 * noise2(uv * 6.);
   } else if (material == 3) {
     float bar = .64 + .28 * noise2(uv * float2(14., 1.2)) + .05 * cos(uv.x * 36.);
-    emission = mix(float3(.031, .048, .063) * bar, float3(1., .39, .086) * bar * 1.84, dusk);
+    float3 glass = environment(reflect(-view, n), f, sky);
+    float blind = pow(saturate(1. - abs(dot(view, n))), 3.);
+    emission = mix(float3(.022, .032, .029) * bar + glass * (.045 + .13 * blind),
+                   float3(1., .39, .086) * bar * (1.12 + .42 * noise2(p.xz * .18)), dusk);
     col *= .28;
+  } else if (material == 7) {
+    col *= rock.sample(tile, uv * .713).rgb * .78;
+    col *= .63 + .62 * noise2(uv * 6.21);
   } else if (material == 4)
     col *= rock.sample(tile, uv * .572).rgb;
   else if (material == 5)
@@ -673,6 +954,8 @@ fragment half4 detailFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)
     col = mix(col, float3(.74, .8, .85), smoothstep(.53, .92, n.y) * f.exposure.z);
   float3 c = col * (f.sun.rgb * shade * ndl + float3(.344, .401, .472) * (.71 + .27 * n.y) * f.exposure.x) +
              emission;
+  if (material == 7)
+    c = wetRock(c, p, n, moisture(p, n, f), shade, .81, f, sky);
   return half4(half3(fogged(c, p, f)), 1);
 }
 
@@ -689,6 +972,8 @@ vertex Out mistVertex(uint id [[vertex_id]], uint idx [[instance_id]], constant 
   p.x += radius * ((a - .74) * 1.3 - life * (.6 + b));
   p.y += radius * (fine ? 1.4 * life * (1. - life) : life * (.49 + a * .42));
   p.z += radius * (b - .5) * (1.28 + life * .87);
+  float gust = gustAt(pool.xz, f, life * .86);
+  p.xz += f.flow.xy * life * radius * (.15 + gust * .54) * f.flow.z;
   float r = fine ? .008 + .034 * a : radius * (.242 + .43 * life) * (.64 + b * .63);
   float fade = smoothstep(.0, .19, life) * (1. - smoothstep(.42, 1., life));
   fade *=
@@ -713,5 +998,100 @@ fragment half4 mistFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)]]
   float3 delta = (cosine - float3(.740, .754, .767)) * 88.;
   float3 rainbow = exp(-delta * delta) * (1. - f.exposure.z) * (1. - f.exposure.y);
   c += rainbow * .52;
-  return half4(half3(fogged(c, in.world, f)), half(alpha * .174 * cloud));
+  return half4(half3(fogged(c, in.world, f)),
+               half(alpha * cloud * mix(.084, .158, smoothstep(16., 80., distance(in.world, f.eye.xyz)))));
+}
+
+// Sparse, airborne spray near the visitor. Wrap a world-space volume at its
+// invisible far edges so walking and turning give droplets natural parallax.
+vertex Out sprayVertex(uint id [[vertex_id]], uint idx [[instance_id]], constant Frame &f [[buffer(0)]]) {
+  float a = hash2(float2(idx, 103)), b = hash2(float2(idx, 33)), c = hash2(float2(idx, 81));
+  float2 uv = corners[id];
+  float3 vel = float3(-3.6 - a * 2.9, -.63 - b * 2.75, -1.26 - a * .71);
+  float3 span = float3(15., 11., 15.);
+  float3 center = f.eye.xyz - f.pool.xyz;
+  float3 drift =
+      vel * f.eye.w + float3(sin(f.eye.w * 1.81 + b * 28.), 0., cos(f.eye.w * 1.29 + c * 35.)) * .42;
+  float3 delta = (fract(float3(a, b, c) + (drift - center) / span) - .5) * span;
+  float3 p = f.eye.xyz + delta;
+  float d = length(delta);
+  float fade =
+      smoothstep(.30, .85, d) * (1. - smoothstep(4.4, 7.24, d)) * (1. - smoothstep(4., 5.46, abs(delta.y)));
+  float r = (.0017 + .0042 * a * a) * (1. + .046 * d);
+  float2 streak = float2(dot(vel, f.right.xyz), dot(vel, f.up.xyz));
+  float2 normal = normalize(float2(-streak.y, streak.x) + .0001);
+  float2 q = normal * (uv.x - .5) * r * 2. + streak * (uv.y - .5) * (.003 + .007 * b);
+  p += q.x * f.right.xyz + q.y * f.up.xyz;
+  return {project(p, f), p, float3(0, 1, 0), float4(fade * f.flow.w, a, b, c), uv, 1};
+}
+fragment half4 sprayFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)]]) {
+  float2 d = in.uv * 2. - 1.;
+  float lobe = saturate(1. - dot(d, d));
+  float shine = .55 + .45 * sin(in.color.z * 52. + f.eye.w * 7.3);
+  float3 c = mix(float3(.81, .91, 1.), float3(1., .74, .43), f.exposure.y);
+  return half4(half3(c * (.91 + .69 * shine)), half(lobe * in.color.x * (.26 + .49 * shine)));
+}
+
+struct Bead {
+  float4 shape, life;
+};
+struct Optics {
+  float4 position [[position]];
+  float2 q, uv;
+  float4 bead;
+};
+vertex Optics beadVertex(uint id [[vertex_id]], uint idx [[instance_id]],
+                         device const Bead *drops [[buffer(1)]], constant float &aspect [[buffer(2)]]) {
+  Bead b = drops[idx];
+  float2 q = 2. * corners[id] - 1.;
+  float2 uv = b.shape.xy + q * b.shape.z * float2(1. / aspect, 1.12 + .31 * b.life.w);
+  return {float4(uv * float2(2., -2.) + float2(-1., 1.), 0., 1.), q, uv,
+          float4(b.shape.z, b.shape.w, b.life.z, aspect)};
+}
+// Refract only the footprint of a bead. It samples the HDR image directly,
+// so defocusing the edges leaves the surrounding landscape sharp.
+fragment half4 beadFragment(Optics in [[stage_in]], texture2d<float> frame [[texture(18)]]) {
+  float2 q = in.q;
+  q.x *= 1. - q.y * .165;
+  q += .047 * sin(q.yx * 5. + in.bead.z) + .015 * sin(q * 11. + in.bead.z);
+  float r = length(q);
+  if (r > .945)
+    discard_fragment();
+  float edge = smoothstep(.63, .875, r);
+  float2 scale = float2(1. / in.bead.w, 1.) * in.bead.x;
+  float2 u = in.uv - q * scale * (.46 + 1.37 * edge) + float2(0., .19 * in.bead.x);
+  float2 blur = scale * (.082 + .19 * edge);
+  float3 c = frame.sample(lin, u).rgb * .3;
+  c += .175 * (frame.sample(lin, u + blur).rgb + frame.sample(lin, u - blur).rgb +
+               frame.sample(lin, u + float2(-blur.x, blur.y)).rgb +
+               frame.sample(lin, u + float2(blur.x, -blur.y)).rgb);
+  float hi = exp(-48. * dot(q + float2(.27, .54), q + float2(.27, .54)));
+  float glint = exp(-134. * (r - .73) * (r - .73)) * saturate(.44 + q.y);
+  c *= 1. - .57 * edge;
+  c += float3(.72, .85, .94) * (.06 * glint + .46 * hi);
+  c = c * (1.63 * c + .246) / (c * (1.52 * c + .89) + .228);
+  return half4(half3(c), half(in.bead.y * (1. - smoothstep(.74, .945, r)) * (.62 + .29 * edge)));
+}
+
+// Flakes move in world space and are occluded by trees, roofs and terrain.
+vertex Out snowVertex(uint id [[vertex_id]], uint idx [[instance_id]], constant Frame &f [[buffer(0)]]) {
+  float a = hash2(float2(idx, 32)), b = hash2(float2(idx, 633)), c = hash2(float2(idx, 522));
+  float2 uv = corners[id];
+  float3 span = idx < 11000 ? float3(19., 17., 19.) : float3(51., 41., 51.);
+  float t = f.eye.w;
+  float3 drift = float3(-1.41 - .8 * b, -.77 - 1.22 * c, -.62 - .48 * a) * t;
+  drift += float3(sin(a * 31. + t * 1.54), .18 * cos(t * .84 + b * 32.), sin(c * 87. + t * 1.2)) * .37;
+  float3 delta = (fract(float3(a, b, c) + (drift - f.eye.xyz) / span) - .5) * span;
+  float3 p = f.eye.xyz + delta;
+  float gust = gustAt(p.xz, f);
+  p.xz += f.flow.xy * (.92 * gust);
+  float d = length(p - f.eye.xyz);
+  float fade = smoothstep(.36, 1.81, d) * (1. - smoothstep(.33, .49, length(delta / span)));
+  float radius = .004 + .009 * a * a + d * .00075;
+  p += (f.right.xyz * (uv.x - .5) + f.up.xyz * (uv.y - .5) * 1.31) * radius * 2.;
+  return {project(p, f), p, float3(0, 1, 0), float4(fade, a, b, c), uv, 1};
+}
+fragment half4 snowFragment(Out in [[stage_in]]) {
+  float opacity = in.color.x * (1. - smoothstep(.08, .49, length(in.uv - .5)));
+  return half4(.88h, .94h, .99h, half(opacity * .87));
 }

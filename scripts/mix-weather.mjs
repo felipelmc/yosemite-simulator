@@ -1,0 +1,52 @@
+// Offline stereo mix for --weather-reel. Each frame spans 1,600 samples at 48 kHz.
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+
+const fps = 30, hz = 48000, span = hz / fps;
+const rows = readFileSync(process.argv[2], "utf8").trim().split("\n")
+  .map(line => line.split(" ").map(Number));
+if (rows.length !== 36 * fps || rows.some(row => row.length !== 8 || !row.every(Number.isFinite)))
+  throw Error("Incomplete weather capture");
+function decode(file) {
+  const pcm = execFileSync(process.env.FFMPEG || "ffmpeg",
+    ["-loglevel","error","-i",file,"-ac","1","-ar",String(hz),"-f","f32le","pipe:1"],
+    { maxBuffer: 33554432 });
+  return new Float32Array(pcm.buffer, pcm.byteOffset, pcm.length / 4);
+}
+const wind = decode("public/audio/wind.mp3"), water = decode("public/audio/stream.mp3");
+const shoes = decode("public/audio/steps.mp3"), roar = decode("native/Land/waterfall.mp3");
+const hiss = decode("native/Land/spray.mp3");
+const clamp = x => Math.max(0, Math.min(1, x));
+const smooth = x => clamp(x) ** 2 * (3 - 2 * clamp(x));
+const n = rows.length * span, output = new Float32Array(n * 2);
+const offsets = [.88, 2.2, 2.92, 3.53, 4.21, 4.91];
+let breeze = 0, falls = 0, mist = 0, river = 0, balance = 0, foot = -hz;
+for (const [i, row] of rows.entries()) {
+  const [shot, gust, d, facing, spray, pan, k, wet] = row;
+  const pressure = (.47 * Math.exp(-d * .0037) + .51 * (1 - smooth((d - 20) / 130))) * (.78 + .19 * facing);
+  const flow = [0, 0, .56, .42, .23, 0][shot];
+  if (rows[i - 1]?.[0] !== shot) foot = -hz;
+  else if (k > 0 && k !== rows[i - 1][6]) foot = i * span;
+  for (let j = i * span; j < (i + 1) * span; ++j) {
+    breeze += (.34 + .68 * gust - breeze) * .000088;
+    falls += (pressure - falls) * .000079;
+    mist += (spray * (.29 + .71 * facing) - mist) * .00018;
+    balance += (pan - balance) * .00018;
+    river += (flow - river) * .00011;
+    const envelope = smooth(j / (hz * .6)) * smooth((n - j) / (hz * 1.3));
+    const age = j - foot;
+    const stride = wet ? water[(j + k * 7351) % water.length] * .66 :
+      shoes[(Math.round(offsets[k % 6] * hz) + age) % shoes.length] * .36;
+    const step = stride * smooth(age / 240) * (1 - smooth(age / (hz * .43)));
+    for (let c = 0; c < 2; ++c) {
+      const side = c * 2 - 1;
+      const x = breeze * wind[(j + c * 3400) % wind.length]
+        + river * water[(j + c * 2111) % water.length]
+        + falls * roar[(j + c * 912) % roar.length] * (1 + side * .69 * balance)
+        + mist * hiss[(j + c * 1592) % hiss.length] * (1 + side * .44 * balance)
+        + step * (1 + side * (k % 2 ? .17 : -.17));
+      output[j * 2 + c] = Math.tanh(x * 1.48) * envelope;
+    }
+  }
+}
+writeFileSync(process.argv[3], Buffer.from(output.buffer));
