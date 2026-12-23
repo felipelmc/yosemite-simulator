@@ -75,9 +75,15 @@ struct Bounce {
       auto b = tree.pos;
       if (fabsf(b.x - center.x) > 60 || fabsf(b.z - center.z) > 60)
         continue;
-      float h = b.w, width = h * (.09f + .065f * tree.info.y);
-      stamp(V3{b.x, b.y + .55f * h, b.z}, V3{width, .29f * h, width}, 1, true);
-      stamp(V3{b.x, b.y + .81f * h, b.z}, V3{width * .60f, .204f * h, width * .60f}, 1, true);
+      float h = b.w;
+      if (tree.info.y < 1) {
+        float width = h * (.09f + .065f * tree.info.y);
+        stamp(V3{b.x, b.y + .55f * h, b.z}, V3{width, .29f * h, width}, 1, true);
+        stamp(V3{b.x, b.y + .81f * h, b.z}, V3{width * .60f, .204f * h, width * .60f}, 1, true);
+      } else if (tree.info.y < 2) {
+        float width = h * (.27f + .14f * (tree.info.y - 1));
+        stamp(V3{b.x, b.y + .68f * h, b.z}, V3{width, .29f * h, width}, 7, true);
+      }
       stamp(V3{b.x, b.y + .37f * h, b.z}, V3{.37f, .37f * h, .37f}, 2, false);
     }
     for (auto &rock : objects[5]) {

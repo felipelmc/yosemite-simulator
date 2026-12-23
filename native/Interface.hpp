@@ -254,14 +254,14 @@ struct UI {
     control(x + width - 100, y, @"xmark", Close);
     label(@"EXPLORAÇÃO LIVRE", x, y + 46, 300, 10, ink(0xfedba5), false, false, 2);
     NSArray *keys = @[
-      @"W A S D", @"Shift", @"Espaço", @"E", @"Mouse", @"B  /  Roda", @"M  /  0 a 9", @"C  /  H", @"T  /  F",
-      @"L", @"G", @"I", @"Esc"
+      @"W A S D", @"Shift", @"Espaço", @"E", @"Mouse", @"B  /  Roda", @"O", @"M  /  0 a 9", @"C  /  H",
+      @"T  /  F", @"L", @"G", @"I", @"Esc"
     ];
     NSArray *desc = @[
       @"Caminhar", @"Correr", @"Pular ou frear", @"Montar ou descer da bicicleta",
-      @"Clique para olhar livremente", @"Binóculos e zoom", @"Mapa e viagem rápida",
-      @"Fotografar e ocultar painel", @"Clima e tela cheia", @"Limpar gotas da lente",
-      @"Mover ou parar o sol", @"Luz indireta", @"Soltar o mouse ou pausar"
+      @"Clique para olhar livremente", @"Binóculos e zoom até 16×", @"Acompanhar um animal",
+      @"Mapa e viagem rápida", @"Fotografar e ocultar painel", @"Clima e tela cheia",
+      @"Limpar gotas da lente", @"Mover ou parar o sol", @"Luz indireta", @"Soltar o mouse ou pausar"
     ];
     float row = (height - 179) / keys.count;
     for (NSUInteger i = 0; i < keys.count; i++) {
@@ -361,8 +361,8 @@ struct UI {
             : locked  ? @"Shift   Correr      Espaço   Pular      Esc   Liberar o mouse"
                       : @"Clique para olhar em volta     ·     WASD para caminhar",
             w - 449, h - 77, 434, 13, ink(0xffffff), true);
-      label(@"E   Bicicleta     M   Mapa     T   Clima     H   Ocultar     F   Tela cheia", w - 449, h - 52,
-            434, 12, ink(0xffffff, 85), true);
+      label(@"O   Observar fauna     E   Bicicleta     M   Mapa     T   Clima     H   Ocultar", w - 449,
+            h - 52, 434, 12, ink(0xffffff, 85), true);
     }
     if (hasGoal) {
       V2 diff = goal - V2{p.x, p.z};

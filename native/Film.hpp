@@ -3,7 +3,8 @@
 
 // Deterministic in-engine capture. No display or third-party runtime required.
 // The frame stream on stdout is raw BGRA. See scripts/demo.sh for encoding.
-inline int film(bool contact, NSString *path, const char *logPath = nullptr, bool living = false) {
+inline int film(bool contact, NSString *path, const char *logPath = nullptr, bool living = false,
+                bool sierra = false) {
   constexpr int width = 1920, height = 1080, fps = 30, frames = 6 * fps;
   Engine e(MTLCreateSystemDefaultDevice(), NSBundle.mainBundle.resourcePath.UTF8String);
   auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:finalFormat
@@ -16,7 +17,7 @@ inline int film(bool contact, NSString *path, const char *logPath = nullptr, boo
   vector<uint8_t> pixels(width * height * 4);
   int places[] = {0, 0, 1, 7, 5, 8, 4, 7, 6};
   std::ofstream levels;
-  const bool weather = logPath != nullptr || living;
+  const bool weather = logPath != nullptr || living || sierra;
   if (logPath) {
     levels.open(logPath);
     if (!levels)
@@ -34,13 +35,31 @@ inline int film(bool contact, NSString *path, const char *logPath = nullptr, boo
     places[4] = 8;
     places[5] = 7;
   }
-  int total = weather ? 6 : 9;
+  if (sierra) {
+    places[0] = places[1] = places[2] = 2;
+    places[3] = 3;
+    places[4] = forestStop;
+    places[5] = 3;
+    places[6] = 1;
+    places[7] = 6;
+    places[8] = 1;
+  }
+  int total = weather && !sierra ? 6 : 9;
   for (int shot = 0; shot < total; shot++) {
     auto &p = e.player;
     p.spawn(e.land, places[shot]);
-    e.weather = shot >= 6 ? 1 : 0;
+    e.weather = !sierra && shot >= 6 ? 1 : 0;
     e.refresh = true;
-    if (living) {
+    if (sierra) {
+      if (shot == 1)
+        p.warp(e.land, 10552.25f, 10933.65f, 0, -3);
+      if (shot == 2)
+        e.time = 3.95;
+      if (shot == 5)
+        p.warp(e.land, 13974.3f, 8889, 345, 0);
+      if (shot == 3)
+        p.warp(e.land, 13945.46, 8875.11, 215, 29);
+    } else if (living) {
       if (shot == 1)
         e.time = 4.2;
       if (shot == 5)
@@ -69,14 +88,78 @@ inline int film(bool contact, NSString *path, const char *logPath = nullptr, boo
       p.warp(e.land, 15689, 9473, 90, -5);
       p.mount();
     }
-    if (shot == 7)
+    if (!sierra && shot == 7)
       p.warp(e.land, 15721, 9474, 47, 3);
     fprintf(stderr, "[%d/%d] %s\n", shot + 1, total, spots[places[shot]].label);
     for (int j = 0; j < frames; j++)
       @autoreleasepool {
         float u = j / float(frames - 1), t = smooth(0, 1, u);
         float forward = 0;
-        if (living) {
+        if (sierra) {
+          switch (shot) {
+          case 0:
+            p.yaw = rad * (333 + 10 * t);
+            p.pitch = rad * (-23 + 29 * t);
+            p.zoom = 1.37f - .22f * t;
+            break;
+          case 1: {
+            auto &buck = e.fauna.herd[0];
+            auto aim = buck.pos + Wildlife::direction(buck.heading) * .43f +
+                       Wildlife::direction(buck.heading + buck.look) * .20f;
+            p.yaw = atan2f(aim.x - p.x, p.z - aim.y);
+            p.pitch = atan2f(e.land.y(buck.pos.x, buck.pos.y) + 1.45f - p.eye().y,
+                             hypotf(aim.x - p.x, aim.y - p.z));
+            p.focusAt(hypotf(aim.x - p.x, aim.y - p.z));
+            p.zoom = 5.65f + 1.05f * t;
+            break;
+          }
+          case 2: {
+            V3 aim = e.fauna.flight(e.land, 0, e.time + 1. / fps, e.fauna.climb) - p.eye();
+            p.yaw = atan2f(aim.x, -aim.z);
+            p.pitch = atan2f(aim.y, hypotf(aim.x, aim.z));
+            p.focusAt(simd_length(aim));
+            p.zoom = 5.4f + 3.3f * sinf(3.14159f * u);
+            break;
+          }
+          case 3:
+            p.yaw = rad * (204 + 19 * t);
+            p.pitch = rad * (3 + 41 * t);
+            forward = .17f;
+            break;
+          case 4:
+          case 5:
+          case 6: {
+            V3 aim = shot == 4   ? e.squirrels.focus(e.land, p)
+                     : shot == 5 ? e.bear.focus(e.land)
+                                 : e.cinnamon.focus(e.land);
+            auto v = aim - p.eye();
+            p.focusAt(simd_length(v));
+            float yaw = atan2f(v.x, -v.z), pitch = atan2f(v.y, hypotf(v.x, v.z));
+            float following = j == 0 ? 1.f : shot == 4 ? .21f : .32f;
+            p.yaw += remainderf(yaw - p.yaw, 2 * float(M_PI)) * following;
+            p.pitch = lerp(p.pitch, pitch, following);
+            if (shot == 4) {
+              forward = .80f * smooth(.18f, .27f, u) * (1.f - smooth(.38f, .48f, u));
+              p.zoom = 7.25f - 5.49f * smooth(.12f, .43f, u) + 6.6f * smooth(.77f, .99f, u);
+            } else {
+              p.zoom = shot == 6 ? 14.f * (1 - .76f * t) : 7.8f + 2.4f * t;
+            }
+            break;
+          }
+          case 7:
+            p.zoom = 1.07f + .31f * t;
+            p.yaw = rad * (52 + 6 * t);
+            e.daylight = .69f + .49f * t;
+            e.refresh = true;
+            break;
+          case 8:
+            p.pitch = rad * (3 + 6 * t);
+            p.yaw = rad * (66 - 4 * t);
+            e.daylight = 1.074f + (Engine::twilightEnd - 1.074f) * smooth(.09, .93, u);
+            e.refresh = true;
+            break;
+          }
+        } else if (living) {
           switch (shot) {
           case 0:
             p.pitch = (13 - 33 * t) * rad;
@@ -196,7 +279,7 @@ inline int film(bool contact, NSString *path, const char *logPath = nullptr, boo
                  << " " << pan << " " << p.contactIndex << " " << p.immersed << "\n";
         }
         if (contact) {
-          if (j == 0 || j == frames / 2 || j == frames - 1)
+          if (j == 0 || j == frames / 2 || j == frames - 1 || (sierra && shot == 4 && j % 12 == 0))
             e.capture(
                 [path stringByAppendingPathComponent:[NSString stringWithFormat:@"shot%d-%d.jpg", shot, j]],
                 960, 540);

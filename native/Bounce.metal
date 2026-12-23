@@ -68,6 +68,10 @@ kernel void lightSurfaces(constant Frame &f [[buffer(0)]], texture2d<float> reli
       diffuse = float3(.061, .105, .034);
       opacity = .36;
     }
+    if (kind == 7) {
+      diffuse = mix(float3(.101, .151, .042), float3(.15, .127, .105), f.exposure.z);
+      opacity = mix(.31, .044, f.exposure.z);
+    }
     if (kind == 2) {
       diffuse = float3(.151, .064, .026);
       opacity = .77;

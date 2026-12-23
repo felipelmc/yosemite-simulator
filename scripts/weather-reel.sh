@@ -1,12 +1,19 @@
 #!/bin/bash
-# Six fixed-step takes from the game. The level file connects the audio to each frame.
+# Fixed-step takes from the game. The level file connects the audio to each frame.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 encoder="${FFMPEG:-ffmpeg}"
 mode=--weather-reel
 version=2.3
 title='Light in the valley'
-if [[ "${1:-}" == "--living" ]]; then
+end=35
+if [[ "${1:-}" == "--sierra" ]]; then
+  shift
+  mode=--sierra-reel
+  version=2.5
+  title='Wild Yosemite'
+  end=53
+elif [[ "${1:-}" == "--living" ]]; then
   shift
   mode=--living-reel
   version=2.4
@@ -21,16 +28,26 @@ caption() {
   video+=",drawtext=fontfile='$hero':text='$1':fontsize=$4:x=90:y=913:fontcolor=fff9ed:shadowcolor=black@0.75:shadowx=1:shadowy=2:alpha='clip((t-$2)*2,0,1)*clip(($3-t)*2,0,1)'"
 }
 caption "Yosemite Simulator   ·   $version" 0.65 4.7 70
-if [[ "$mode" == "--living-reel" ]]; then
+if [[ "$mode" == "--sierra-reel" ]]; then
+  caption 'El Capitan Meadow' 6.4 9.6 46
+  caption 'Yosemite Creek' 18.5 21.6 46
+  caption 'Pinheiral de Tunnel View' 24.4 27.5 46
+  caption 'Yosemite Falls' 30.4 33.5 46
+  caption 'Rio Merced' 37.8 41.5 46
+  caption 'Glacier Point' 42.4 45.6 46
+  caption 'Valley View' 49.5 53 46
+elif [[ "$mode" == "--living-reel" ]]; then
   caption 'El Capitan Meadow' 6.4 9.8 46
   caption 'Pinheiral de Tunnel View' 18.4 21.8 46
 else
   caption 'Mirror Lake' 12.4 15.8 46
   caption 'Mist Trail' 18.4 21.8 46
 fi
-caption 'Vernal Fall' 24.4 27.8 46
-caption 'Curry Village' 31.6 35 46
-video+=",fade=t=in:d=0.65,fade=t=out:st=35:d=1"
+if [[ "$mode" != "--sierra-reel" ]]; then
+  caption 'Vernal Fall' 24.4 27.8 46
+  caption 'Curry Village' 31.6 35 46
+fi
+video+=",fade=t=in:d=0.65,fade=t=out:st=$end:d=1"
 Yosemite.app/Contents/MacOS/Yosemite "$mode" "$tmp/levels.txt" | "$encoder" -y -loglevel error \
   -f rawvideo -pixel_format bgra -video_size 1920x1080 -framerate 30 -i pipe:0 -vf "$video" \
   -c:v libx264 -preset fast -crf 16 -maxrate 10M -bufsize 14M -pix_fmt yuv420p \

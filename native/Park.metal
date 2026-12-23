@@ -8,7 +8,7 @@ constexpr sampler tex(coord::normalized, address::clamp_to_edge, filter::linear,
 constexpr sampler lin(coord::normalized, address::clamp_to_edge, filter::linear);
 struct Frame {
   float4 eye, forward, right, up, light, haze, sun, photo, exposure, params, shadowX, shadowY, shadowZ,
-      anchor, flow, phase, pool, visitor, field;
+      anchor, flow, phase, pool, visitor, field, solar, subject, optics;
   float4 contacts[12], prints[12];
 };
 struct Instance {
@@ -54,6 +54,8 @@ float visibility(float3 p, float3 n, constant Frame &f, depth2d<float> sm) {
   return mix(a * .25, 1., edge);
 }
 #include "Bounce.metal"
+#include "Range.metal"
+#include "AnimalLight.metal"
 float hash2(float2 v) {
   float3 p = fract(v.xyx * float3(.1031, .103, .0973));
   p += dot(p, p.yzx + 33.33);
@@ -112,13 +114,14 @@ float3 fogged(float3 rgb, float3 p, constant Frame &f, float atten = 1.) {
   float3 dir = v / max(1., dist);
   float mu = clamp(dot(dir, f.light.xyz), 0., 1.);
   float thick = clamp(exp2((1450. - .5 * (f.eye.y + p.y)) * .00082), .4, 1.35);
-  float3 haze = f.haze.rgb + f.sun.rgb * pow(mu, 9.) * .12;
+  float3 haze =
+      f.haze.rgb * mix(float3(.68, .77, .89), float3(1), f.exposure.z) + f.sun.rgb * pow(mu, 9.) * .077;
   float3 farColor = mix(rgb, haze, 1. - exp(-dist * thick * f.haze.w * atten * float3(.82, .99, 1.23)));
   // Sunlit valley air separates successive layers of trees in the middle distance.
   float band = exp(-max(0., p.y - 1380.) * .0033);
   float optical = (1. - exp(-dist * .005)) * band * (1. - .66 * f.exposure.z);
   float3 veil = mix(f.haze.rgb * .67, f.sun.rgb * .64, pow(mu, 5.));
-  return mix(farColor, veil, optical * (.078 + .095 * pow(mu, 4.)));
+  return mix(farColor, veil, optical * (.048 + .058 * pow(mu, 4.)));
 }
 float3 environment(float3 d, constant Frame &f, texture2d<float> sky) {
   float2 uv = float2(.6 + (atan2(d.x, -d.z) - 4.049164) / (2 * PI), .5 - asin(clamp(d.y, 0., 1.)) / PI);
@@ -127,7 +130,9 @@ float3 environment(float3 d, constant Frame &f, texture2d<float> sky) {
   cloud = mix(cloud, cloud * float3(.89, .49, .27), f.exposure.y);
   float a = clamp(dot(d, f.light.xyz), 0., 1.);
   float3 glow = (pow(a, 100.) * .13 + pow(a, 800.) * .38 + smoothstep(.999935, .999989, a) * 3.2) * f.sun.rgb;
-  return mix(f.haze.rgb, cloud * 1.22, smoothstep(-.065, .154, d.y)) + glow;
+  return mix(f.haze.rgb, cloud * 1.22 * mix(float3(1.), float3(.125, .21, .39), f.sun.w),
+             smoothstep(-.065, .154, d.y)) +
+         glow;
 }
 // Approximate lingering water with a delayed wind sample. It depends on the
 // surface orientation and the impact point, independently of the visitor.
@@ -186,6 +191,16 @@ fragment half4 skyFragment(Screen in [[stage_in]], constant Frame &f [[buffer(0)
     float3 sunsetSky =
         mix(f.haze.rgb, cloud * 1.22, smoothstep(-.065, .154, d.y)) +
         (pow(a, 100.) * .13 + pow(a, 800.) * .38 + smoothstep(.999935, .999989, a) * 3.2) * f.sun.rgb;
+    // The horizon keeps warm light after direct illumination leaves the
+    // valley floor. The opposite horizon falls into the Earth's shadow.
+    float low = smoothstep(.01, .36, d.y);
+    float sunward = pow(saturate(.5 + .5 * dot(d, f.light.xyz)), 4.);
+    float3 twilight = mix(float3(.154, .164, .293), float3(.011, .029, .083), sqrt(low));
+    float belt = exp(-pow(abs(d.y - .093) * 9., 2.));
+    twilight += belt * mix(float3(.163, .051, .035), float3(.961, .245, .066), sunward);
+    twilight *= .83 + .46 * cloud;
+    float blush = smoothstep(.1, .7, f.sun.w) * (1. - smoothstep(.65, 1., f.sun.w));
+    sunsetSky = mix(sunsetSky, twilight, f.sun.w) + float3(.22, .056, .012) * blush * belt;
     color = mix(color, sunsetSky, f.exposure.y);
   }
   return half4(half3(color), 1);
@@ -244,8 +259,9 @@ float3 graniteFace(float3 p, float3 n, texture2d<float> rock, texture2d<float> c
   return albedo * (1. - split * (.50 - .31 * warp.x)) * (.84 + .29 * run) * plate;
 }
 fragment half4 landFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)]],
-                            texture3d<float> upper [[texture(32)]], texture3d<float> lower [[texture(33)]],
-                            texture2d<float> reliefGI [[texture(34)]], texture2d<float> ortho [[texture(2)]],
+                            depth2d<float> hairShadow [[texture(39)]], texture3d<float> upper [[texture(32)]],
+                            texture3d<float> lower [[texture(33)]], texture2d<float> reliefGI [[texture(34)]],
+                            texture2d<float> ridges [[texture(36)]], texture2d<float> ortho [[texture(2)]],
                             texture2d<float> baked [[texture(3)]], texture2d<float> meadow [[texture(4)]],
                             texture2d<float> path [[texture(5)]], texture2d<float> cliff [[texture(6)]],
                             texture2d<float> rock [[texture(7)]], texture2d<float> photo [[texture(14)]],
@@ -258,7 +274,7 @@ fragment half4 landFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)]]
   float2 q = p.xz;
   float d = distance(p, f.eye.xyz);
   float3 aux = baked.sample(tex, in.uv).rgb;
-  float sun = mountainLight(p, mix(aux.g, aux.b, f.exposure.y), f, reliefGI);
+  float sun = sunlightAt(p, f, reliefGI, ridges);
   float ao = clamp(.48 + aux.r, .36, 1.18);
   float3 orth = ortho.sample(tex, in.uv).rgb;
   float tone = luma(orth);
@@ -385,10 +401,16 @@ fragment half4 landFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)]]
   float ndl = saturate(dot(n, f.light.xyz));
   float shade = visibility(p, n, f, shadow);
 
+  if (f.subject.w > 0. && distance(p, f.subject.xyz) * f.subject.w < 2.5) {
+    shade = min(shade, animalLight(p, n, f, hairShadow));
+    float3 body = (p - f.subject.xyz) * f.subject.w;
+    ao *= 1. - .42 * exp(-10. * dot(body.xz, body.xz) - 3.9 * body.y * body.y);
+  }
   ao *= 1. - aoTree * .55;
   shade *= 1. - aoTree * .70 * smoothstep(48., 83., d);
   float3 direct = f.sun.rgb * (sun * ndl * shade);
   float3 hemi = float3(.35, .45, .59) * (.55 + .45 * n.y) * f.exposure.x;
+  hemi *= mix(float3(1.), float3(.62, .78, 1.08), f.sun.w);
   hemi = indirectAt(p, n, hemi, f, upper, lower);
   float3 rgb = land * (direct + hemi) * ao;
   if (f.exposure.y > .01 && abs(p.x - 15740) < 110. && abs(p.z - 9473.) < 32.) {
@@ -443,12 +465,17 @@ fragment half4 landFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)]]
     float3 albedo = photo.sample(tex, float2(u, v0)).rgb;
     float neutral = 1. - smoothstep(.046, .205, albedo.b - albedo.r);
     float3 detail = albedo * (.78 + .23 * ao) * (.84 + .17 * macro);
-    float3 lit = detail * mix(float3(1.09, 1.05, .995),
-                              mix(float3(.24, .30, .49), float3(1.19, .55, .26), sun), f.exposure.y);
+    // Re-light the rock inside the registered photographs. A mix of
+    // large-scale surface orientation and photographed contrast retains
+    // the small fissures while the actual ridge shadow moves up the wall.
+    float3 fill = mix(float3(.282, .373, .515), float3(.109, .142, .229), f.exposure.y) *
+                  mix(float3(1), float3(.188, .291, .52), f.sun.w);
+    float face = .31 + .69 * smoothstep(-.18, .86, dot(normalize(in.n), f.light.xyz));
+    float3 lit = detail * (fill + sun * face * f.sun.rgb * mix(.65, .97, f.exposure.y));
     float opacity = weight * rim * neutral * (1. - f.exposure.z * .81) * .94;
     opacity *= mix(.62, 1., smoothstep(.01, .09, luma(albedo)));
     rgb = mix(rgb, lit, opacity);
-    return half4(half3(fogged(rgb, p, f, 1. - opacity * .65)), 1);
+    return half4(half3(fogged(rgb, p, f, 1. - opacity * .53)), 1);
   }
   return half4(half3(fogged(rgb, p, f)), 1);
 }
@@ -470,6 +497,11 @@ vertex Out foliageVertex(uint id [[vertex_id]], uint idx [[instance_id]], consta
   float d = length(f.eye.xz - base.xz);
   float3 n = float3(0, 1, 0);
   float4 tint = float4(1);
+  float species = floor(seed.y);
+  if (kind == 0 || kind == 1 || kind == 4)
+    seed.y = fract(seed.y);
+  bool oak = species == 1.;
+  bool snag = species == 2.;
   if (kind == 0) {
     if (d < 88.)
       return {float4(-3., -3., 1., 1.), base, float3(0, 1, 0), float4(0), uv, 1};
@@ -480,13 +512,15 @@ vertex Out foliageVertex(uint id [[vertex_id]], uint idx [[instance_id]], consta
       angle += atan2(sin(relative), cos(relative)) * smoothstep(120., 182., d);
     }
     float width = h * (.365 + seed.y * .291);
+    if (species > 0.)
+      width = h * (oak ? 1.53 : .55) * (.79 + .46 * seed.y);
     float growth = smoothstep(260., 490., d);
     p.xz += trunkLean(seed, h) * uv.y * (1. - growth);
     float2 wind = 0;
     if (d < 380. && uv.y > 0.)
       wind = crownLean(base.xz, h, seed.y, f) * (1. - smoothstep(215., 380., d));
     p.xz += float2(cos(angle), -sin(angle)) * (uv.x - .5) * width + wind;
-    p.y += h * (uv.y * 1.062 - .066) - min(17., d * .0027);
+    p.y += h * (oak ? uv.y * 1.23 : snag ? uv.y * 1.06 : uv.y * 1.062 - .066) - min(17., d * .0027);
     float cut = 1. - smoothstep(5100., 7500., d);
     if (seed.w > .52)
       cut *= 1. - smoothstep(660., 1360., d);
@@ -501,6 +535,12 @@ vertex Out foliageVertex(uint id [[vertex_id]], uint idx [[instance_id]], consta
     // Pack the local 3D trunk coverage alongside the species.
     float solid = 1. - smoothstep(85., 135., d);
     tint = float4((seed.z > .56 ? 2. : 0.) + solid, .72 + seed.y * .69, cut, uv.y);
+    if (species > 0.) {
+      float variant = oak ? floor(seed.w * 4.) : 4. + floor(seed.w * 2.);
+      if (oak && f.exposure.z > .5)
+        variant += 6.;
+      tint.x = 4.125 + variant + solid * .5;
+    }
   } else if (kind == 1) {
     float theta = (float(id / 6 % 16) + uv.x) * PI * .125 + a;
     float ring = float(id / 96) + uv.y;
@@ -510,17 +550,27 @@ vertex Out foliageVertex(uint id [[vertex_id]], uint idx [[instance_id]], consta
                   : ring < 3.5 ? 1.48
                   : ring < 4.5 ? h * .48
                                : h * .997;
+    // Finish the oak bole exactly at the first branching junction.
+    if (oak && ring > 2.5)
+      level = h * (ring < 3.5 ? .13 : ring < 4.5 ? .204 : .26);
+    if (snag && ring > 4.5)
+      level = h * (.94 + .058 * hash2(float2(round(cos(theta) * 13.), seed.z)));
     float flare = 1. - smoothstep(-.15, 1.25, level);
     float ridges = .5 + .5 * cos(theta * 6. + seed.y * 24.);
     float w = h * (.0116 + .008 * seed.z) * (1. - level / h * .83) *
               (1. + flare * (.32 + .87 * ridges) + .06 * sin(3. * theta));
+    if (oak) {
+      w *= 1.66;
+      float bend = sin(saturate(level / (h * .26)) * PI);
+      p.xz += float2(cos(a), sin(a)) * h * bend * .027;
+    }
     w *= 1. - smoothstep(90., 139., d);
     n = normalize(float3(cos(theta), flare * .33, sin(theta)));
     p += float3(w * n.x, level, w * n.z);
     p.xz += trunkLean(seed, max(level, 0.)) +
             crownLean(base.xz, h, seed.y, f) * smoothstep(.065, 1.12, level / h);
     uv = float2(theta / PI, level * .53);
-    tint = float4(1., .67 + seed.y * .48, 1., 1.);
+    tint = float4(species + .125, .67 + seed.y * .48, 1., 1.);
   } else if (kind == 2) {
     float u = ((id / 6) % 9 + uv.x) / 9.;
     float v = ((id / 54) + uv.y) / 6.;
@@ -625,6 +675,9 @@ vertex Out foliageVertex(uint id [[vertex_id]], uint idx [[instance_id]], consta
     float rise = branch.position.w;
     float flex = branch.normal.w;
     float4 material = branch.material;
+    // Deciduous crowns shed their leaves in the snow scene.
+    if (oak && f.exposure.z > .5 && material.x >= 0.)
+      return {float4(-3., -3., 1., 1.), base, float3(0, 1, 0), float4(0), uv, 1};
     float fade = 1. - (material.w > 2.5   ? smoothstep(7., 13., d)
                        : material.w > 1.5 ? smoothstep(20., 33., d)
                        : material.w > .5  ? smoothstep(47., 71., d)
@@ -638,10 +691,16 @@ vertex Out foliageVertex(uint id [[vertex_id]], uint idx [[instance_id]], consta
     p.xz += trunkLean(seed, h * rise) + crownLean(base.xz, h, seed.y, f) * smoothstep(.065, 1.12, rise);
     float gust = gustAt(base.xz, f, .22);
     float flutter = .036 * sin(t * 3.6 + (base.x + base.z) * .69 + local.x * 12. + rise * 32.);
+    if (oak) {
+      flex *= .22 + .52 * local.y;
+      flutter += .024 * sin(t * 5.37 + dot(local, float3(53, 37, 41)));
+    }
+    if (snag)
+      flex *= .08;
     p.xz += h * flex * (flutter + .126 * gust) * f.flow.xy;
     p.y -= h * flex * (.088 * (gust - .34) + flutter * .6);
     uv = material.xy;
-    tint = float4(seed.z, material.z * (.74 + .51 * seed.y), fade, rise);
+    tint = float4(species + seed.z * .99, material.z * (.74 + .51 * seed.y), fade, oak ? local.y : rise);
   } else if (kind == 8) {
     float3 axis = normalize(seed.xyz - base);
     float3 left = normalize(cross(axis, float3(0, 1, 0))), up = cross(axis, left);
@@ -691,7 +750,8 @@ vertex Out foliageVertex(uint id [[vertex_id]], uint idx [[instance_id]], consta
   }
   return {project(p, f), p, n, tint, uv, clipPlane(p, f)};
 }
-float4 leaves(Out in, uint kind, texture2d<float> pineA, texture2d<float> pineB, texture2d<float> sprig) {
+float4 leaves(Out in, uint kind, texture2d<float> pineA, texture2d<float> pineB, texture2d<float> sprig,
+              texture2d<float> oakAtlas) {
   float2 uv = float2(in.uv.x, 1. - in.uv.y);
   float4 raw;
   if (kind == 4) {
@@ -701,8 +761,29 @@ float4 leaves(Out in, uint kind, texture2d<float> pineA, texture2d<float> pineB,
       return float4(1.);
     if (in.uv.x > 1.)
       return float4(.066, .118, .027, 1.);
+    if (in.color.x >= 1.) {
+      raw = oakAtlas.sample(tex, in.uv);
+      if (raw.a < .30)
+        discard_fragment();
+      return raw;
+    }
     raw = sprig.sample(tex, in.uv);
     if (raw.a < .19)
+      discard_fragment();
+    return raw;
+  } else if (kind == 0 && in.color.x >= 4.) {
+    float variant = floor(in.color.x) - 4.;
+    float2 tile = float2(2. + fmod(variant, 2.), floor(variant * .5));
+    float2 coord = (tile + .004 + .992 * uv) * .25;
+    if (variant >= 6.) {
+      tile = float2(4. + fmod(variant - 6., 2.), 6. + floor((variant - 6.) * .5));
+      coord = (tile + .008 + .984 * uv) * .125;
+    }
+    raw = oakAtlas.sample(tex, coord);
+    if (raw.a < .21 || in.color.z < .01 || hash2(floor(in.uv * float2(173., 213.))) > in.color.z)
+      discard_fragment();
+    float overlap = smoothstep(.125, .625, fract(in.color.x)) * (1. - smoothstep(.19, .26, in.uv.y));
+    if (overlap > hash2(floor(in.uv * float2(51, 91))))
       discard_fragment();
     return raw;
   } else if (kind == 11)
@@ -727,6 +808,7 @@ float4 leaves(Out in, uint kind, texture2d<float> pineA, texture2d<float> pineB,
   return raw;
 }
 fragment void shadowFragment(Out in [[stage_in]], constant uint &kind [[buffer(2)]],
+                             texture2d<float> oakAtlas [[texture(38)]],
                              texture2d<float> pineA [[texture(10)]], texture2d<float> pineB [[texture(11)]],
                              texture2d<float> sprig [[texture(12)]], texture2d<float> fern [[texture(22)]],
                              texture2d<float> grass [[texture(23)]],
@@ -738,15 +820,18 @@ fragment void shadowFragment(Out in [[stage_in]], constant uint &kind [[buffer(2
   if (kind == 7 && grass.sample(tex, in.uv).a < .4)
     discard_fragment();
   if (kind == 0 || kind == 4 || kind == 11)
-    leaves(in, kind, pineA, pineB, sprig);
+    leaves(in, kind, pineA, pineB, sprig, oakAtlas);
 }
 fragment half4 foliageFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)]],
                                texture3d<float> upper [[texture(32)]], texture3d<float> lower [[texture(33)]],
-                               texture2d<float> reliefGI [[texture(34)]], constant uint &kind [[buffer(2)]],
+                               texture2d<float> reliefGI [[texture(34)]],
+                               texture2d<float> ridges [[texture(36)]], constant uint &kind [[buffer(2)]],
                                texture2d<float> ortho [[texture(2)]], texture2d<float> baked [[texture(3)]],
                                texture2d<float> rock [[texture(7)]], texture2d<float> bark [[texture(8)]],
-                               texture2d<float> moss [[texture(9)]], texture2d<float> pineA [[texture(10)]],
-                               texture2d<float> pineB [[texture(11)]], texture2d<float> sprig [[texture(12)]],
+                               texture2d<float> moss [[texture(9)]],
+                               texture2d<float> oakAtlas [[texture(38)]],
+                               texture2d<float> pineA [[texture(10)]], texture2d<float> pineB [[texture(11)]],
+                               texture2d<float> sprig [[texture(12)]],
                                texture2d<float> boulder [[texture(21)]],
                                texture2d<float> fern [[texture(22)]], texture2d<float> grass [[texture(23)]],
                                depth2d<float> sm [[texture(16)]], texture2d<float> barkN [[texture(28)]],
@@ -754,26 +839,30 @@ fragment half4 foliageFragment(Out in [[stage_in]], constant Frame &f [[buffer(0
                                texture2d<float> dem [[texture(0)]], texture2d<float> route [[texture(1)]]) {
   float3 p = in.world, n = normalize(in.n), c;
   float3 aux = baked.sample(tex, p.xz / size).rgb;
-  float sun = mountainLight(p, mix(aux.g, aux.b, f.exposure.y), f, reliefGI);
+  float sun = sunlightAt(p, f, reliefGI, ridges);
   float3 dir = normalize(p - f.eye.xyz);
   float d = length(p - f.eye.xyz);
   float bright = saturate(dot(n, f.light.xyz));
   float trans = 0;
   if (kind == 4) {
-    float4 shoot = leaves(in, kind, pineA, pineB, sprig);
+    float4 shoot = leaves(in, kind, pineA, pineB, sprig, oakAtlas);
     if (in.uv.x < 0.) {
       c = bark.sample(tile, in.uv).rgb * float3(1.22, 1.17, 1.04) * in.color.y;
       c *= .83 + .28 * in.color.w;
+      if (in.color.x >= 1.)
+        c = mix(c, float3(luma(c)), .54) * (in.color.x >= 2. ? 2.31 : 1.17);
       c = mix(c, float3(.48, .54, .59), f.exposure.z * smoothstep(.36, .94, n.y));
     } else {
       c = shoot.rgb * float3(.89, 1.12, .83) * in.color.y;
+      if (in.color.x >= 1.)
+        c *= mix(float3(.74, .97, 1.16), float3(1.27, .94, .79), fract(in.color.x));
       c *= mix(float3(.43, .59, .72), float3(1.24, 1.24, .89), smoothstep(.18, 1., in.color.w));
       c = mix(c, float3(.60, .66, .731), f.exposure.z * smoothstep(.11, 1.23, n.y));
       bright = .17 + .74 * abs(dot(n, f.light.xyz));
       trans = pow(saturate(dot(dir, f.light.xyz)), 4.) * .89;
     }
   } else if (kind == 0) {
-    float4 albedo = leaves(in, kind, pineA, pineB, sprig);
+    float4 albedo = leaves(in, kind, pineA, pineB, sprig, oakAtlas);
     c = albedo.rgb * float3(.83, .94, .80) * in.color.y;
     c *= .54 + .71 * in.color.w;
     float frost = smoothstep(.02, .135, c.g) * f.exposure.z;
@@ -806,7 +895,7 @@ fragment half4 foliageFragment(Out in [[stage_in]], constant Frame &f [[buffer(0
       trans = pow(saturate(dot(dir, f.light.xyz)), 3.) * .7;
     }
   } else if (kind == 11) {
-    float4 leaf = leaves(in, kind, pineA, pineB, sprig);
+    float4 leaf = leaves(in, kind, pineA, pineB, sprig, oakAtlas);
     float hue = smoothstep(.24, .91, in.color.x);
     c = leaf.rgb * mix(float3(.73, .9, .69), float3(1.68, 1.055, .48), hue) * in.color.y * (.21 + in.color.w);
     c = mix(c, float3(.48, .54, .62), f.exposure.z * smoothstep(.18, .74, in.color.w));
@@ -836,6 +925,8 @@ fragment half4 foliageFragment(Out in [[stage_in]], constant Frame &f [[buffer(0
     float cover =
         smoothstep(.51, .79, mossy - .19 * dot(n.xz, f.light.xz)) * (1. - smoothstep(.25, 1.45, in.uv.y));
     c = mix(c, moss.sample(tile, in.uv * .75).rgb * float3(.44, .66, .22), cover * .63);
+    if (kind == 1 && in.color.x >= 1.)
+      c = mix(c, float3(luma(c)), .58) * (in.color.x >= 2. ? 1.93 : .94);
   } else if (kind == 2) {
     n = normalize(cross(dfdx(p), dfdy(p)));
     if (dot(n, dir) > 0)
@@ -887,14 +978,18 @@ fragment half4 foliageFragment(Out in [[stage_in]], constant Frame &f [[buffer(0
     result *= .67 + .52 * in.color.w;
     if (d > 700.) {
       float3 background = ortho.sample(tex, p.xz / size).rgb;
-      result = mix(result, background * float3(.46, .53, .55), smoothstep(700., 4050., d) * .92);
+      float3 canopyLight = float3(.255, .339, .41) * f.exposure.x + .46 * f.sun.rgb * sun;
+      result =
+          mix(result, background * canopyLight * float3(.56, .63, .64), smoothstep(700., 4050., d) * .85);
     }
   }
   return half4(half3(fogged(result, p, f, mix(1., .82, smoothstep(350., 1950., d)))), 1);
 }
 fragment half4 waterFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)]],
                              texture2d<float> rock [[texture(7)]], texture2d<float> sky [[texture(13)]],
-                             texture2d<float> reflection [[texture(17)]], depth2d<float> sm [[texture(16)]]) {
+                             texture2d<float> reflection [[texture(17)]],
+                             texture2d<float> reliefGI [[texture(34)]],
+                             texture2d<float> ridges [[texture(36)]], depth2d<float> sm [[texture(16)]]) {
   if (in.color.x < .32 || in.color.w < 0.)
     discard_fragment();
   float3 p = in.world;
@@ -940,7 +1035,7 @@ fragment half4 waterFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)]
   }
   float3 n = normalize(cross(dfdx(p), dfdy(p)));
   float shallow = 1. - smoothstep(.4, .92, in.color.x);
-  float sun = visibility(p, float3(0, 1, 0), f, sm);
+  float sun = visibility(p, float3(0, 1, 0), f, sm) * sunlightAt(p, f, reliefGI, ridges);
   float3 bed = mix(float3(.012, .038, .032), rock.sample(tile, uv * .43 + g * .34).rgb * .76, shallow) *
                (.57 + sun * .52);
   float fresnel = .044 + .91 * pow(1. - abs(v.y), 4.15);
@@ -1029,6 +1124,7 @@ fragment half4 streamFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)
   float shade = .11 + .26 * sheet + .34 * ropes + .26 * fibers + .23 * flakes + .5 * billow + .16 * eddy;
   float3 c = mix(float3(.143, .205, .224), float3(.86, .9, .92), .17 + .71 * broken) * shade;
   c *= (.635 + .215 * air) * (.49 + .43 * f.exposure.x) * (1. - .38 * f.exposure.y);
+  c *= mix(float3(1.), float3(.24, .34, .54), f.sun.w);
   return half4(half3(fogged(c, in.world, f)), half(saturate(opacity)));
 }
 constexpr sampler nearPixel(coord::normalized, address::clamp_to_edge, filter::nearest);
@@ -1072,7 +1168,8 @@ fragment half2 horizonFragment(Screen in [[stage_in]], constant Frame &f [[buffe
 // Integrate only light passing between the crowns, clipped at the first
 // visible surface. A quarter-resolution pass keeps the forest affordable.
 fragment half4 shaftFragment(Screen in [[stage_in]], constant Frame &f [[buffer(0)]],
-                             texture2d<float> baked [[texture(3)]], depth2d<float> sm [[texture(16)]],
+                             texture2d<float> ridges [[texture(36)]],
+                             texture2d<float> reliefGI [[texture(34)]], depth2d<float> sm [[texture(16)]],
                              texture2d<float> frame [[texture(18)]], depth2d<float> depth [[texture(19)]],
                              texture2d<float> canopy [[texture(24)]]) {
   float2 h = 1. / float2(frame.get_width(), frame.get_height());
@@ -1082,11 +1179,13 @@ fragment half4 shaftFragment(Screen in [[stage_in]], constant Frame &f [[buffer(
   bright *= smoothstep(.48, 1.72, luma(bright));
   float2 clip = (in.uv - .5) * float2(2., -2.);
   float3 ray = f.forward.xyz + f.right.xyz * clip.x / f.right.w + f.up.xyz * clip.y / f.up.w;
-  float range = min(66., length(ray) * .14 / max(.00001, depth.sample(lin, in.uv)));
+  float total = length(ray) * .14 / max(.00001, depth.sample(lin, in.uv));
+  float range = min(66., total);
   ray = normalize(ray);
+  float distant = valleyAir(ray, total, f, ridges);
   float m = saturate(dot(ray, f.light.xyz));
   if (range < 1. || m < .12 || f.exposure.z > .5)
-    return half4(0., half3(bright));
+    return half4(distant, half3(bright));
   float3 start = shadowCoord(f.eye.xyz, f);
   float3 extent = shadowCoord(f.eye.xyz + ray * range, f) - start;
   constexpr sampler pc(coord::normalized, address::clamp_to_edge, filter::linear, compare_func::less_equal);
@@ -1097,14 +1196,15 @@ fragment half4 shaftFragment(Screen in [[stage_in]], constant Frame &f [[buffer(
     float3 tc = start + extent * t;
     float2 p = f.eye.xz + ray.xz * (range * t);
     float crown = canopy.sample(lin, .5 + (p - f.anchor.xz) / 512.).r;
-    float3 ao = baked.sample(tex, p / size, level(1)).rgb;
-    float energy = mix(ao.g, ao.b, f.exposure.y) * smoothstep(.007, .21, crown);
+    float energy =
+        sunlightAt(f.eye.xyz + ray * (range * t), f, reliefGI, ridges) * smoothstep(.007, .21, crown);
     float light = sm.sample_compare(pc, tc.xy * float2(.5, -.5) + .5, tc.z + .4998);
     flux += light * energy * (1. - .58 * t);
   }
-  return half4(half(flux * (range / 18.) * .0065 * (.15 + .85 * m * m) * smoothstep(.12, .68, m)),
+  return half4(half(distant + flux * (range / 18.) * .0065 * (.15 + .85 * m * m) * smoothstep(.12, .68, m)),
                half3(bright));
 }
+#include "Optics.metal"
 fragment half4 finish(Screen in [[stage_in]], constant Frame &f [[buffer(0)]],
                       texture2d<float> frame [[texture(18)]], depth2d<float> depth [[texture(19)]],
                       texture2d<float> rays [[texture(20)]], texture2d<float> contact [[texture(21)]]) {
@@ -1136,7 +1236,9 @@ fragment half4 finish(Screen in [[stage_in]], constant Frame &f [[buffer(0)]],
   float edge = abs(luma(c) - luma(mean)) / (.037 + luma(c) + luma(mean));
   float blend = smoothstep(.082, .395, edge);
   c = max(float3(0.), mix(c + (c - mean) * .105, mix(c, mean, .52), blend));
-  c *= 1. - occlusion * float3(.98, .954, .927);
+  float defocus = 0.;
+  c = refocus(c, uv, px, z0, f, frame, depth, defocus);
+  c *= 1. - occlusion * (1. - .92 * defocus) * float3(.98, .954, .927);
   float shaft = rays.sample(lin, uv).r;
   if (shaft > .00001) {
     float2 blur = px * 3.5;
@@ -1163,6 +1265,7 @@ fragment half4 finish(Screen in [[stage_in]], constant Frame &f [[buffer(0)]],
 struct Detail {
   float4 pos, normal, material;
 };
+#include "Groom.metal"
 vertex Out detailVertex(uint id [[vertex_id]], constant Frame &f [[buffer(0)]],
                         device const Detail *v [[buffer(1)]]) {
   Detail ob = v[id];
@@ -1203,12 +1306,13 @@ vertex Out detailVertex(uint id [[vertex_id]], constant Frame &f [[buffer(0)]],
 }
 fragment void detailDepth() {}
 fragment half4 detailFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)]],
+                              depth2d<float> hairShadow [[texture(39)]],
                               texture3d<float> upper [[texture(32)]], texture3d<float> lower [[texture(33)]],
                               texture2d<float> reliefGI [[texture(34)]],
-                              texture2d<float> cliff [[texture(6)]], texture2d<float> boards [[texture(29)]],
-                              texture2d<float> baked [[texture(3)]], texture2d<float> rock [[texture(7)]],
-                              depth2d<float> sm [[texture(16)]], texture2d<float> sky [[texture(13)]],
-                              texture2d<float> fir [[texture(10)]]) {
+                              texture2d<float> ridges [[texture(36)]], texture2d<float> cliff [[texture(6)]],
+                              texture2d<float> boards [[texture(29)]], texture2d<float> baked [[texture(3)]],
+                              texture2d<float> rock [[texture(7)]], depth2d<float> sm [[texture(16)]],
+                              texture2d<float> sky [[texture(13)]], texture2d<float> fir [[texture(10)]]) {
   float3 p = in.world, view = normalize(f.eye.xyz - p), n = normalize(in.n);
   if (dot(n, view) < 0.)
     n = -n;
@@ -1218,39 +1322,12 @@ fragment half4 detailFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)
     material -= 20;
   float3 col = in.color.xyz;
   float dusk = f.exposure.y;
-  float sun = mix(baked.sample(tex, p.xz / size).g, baked.sample(tex, p.xz / size).b, dusk);
-  sun = mountainLight(p, sun, f, reliefGI);
+  float sun = sunlightAt(p, f, reliefGI, ridges);
   float shade = visibility(p, n, f, sm) * sun;
   float ndl = saturate(dot(n, f.light.xyz));
   float sheen = pow(saturate(dot(n, normalize(view + f.light.xyz))), 25.);
   float3 emission = 0;
-  if (material >= 12 && material <= 14) {
-    // Local fur coordinates travel with the skin. Fade the finest hairs at a distance.
-    float edge = pow(saturate(1. - dot(n, view)), 3.);
-    float3 lit = f.sun.rgb * shade * (.13 + .87 * ndl) +
-                 indirectAt(p, n, float3(.38, .435, .52) * (.78 + .35 * n.y) * f.exposure.x, f, upper, lower);
-    if (material == 12) {
-      float nearCoat = 1. - smoothstep(.004, .02, length(fwidth(in.uv)));
-      float2 fur = in.uv * float2(91., 395.);
-      float fiber = noise2(fur + 2.4 * noise2(in.uv * 53.));
-      float rough = noise2(in.uv * float2(27., 74.));
-      col *= 1. + nearCoat * ((fiber - .5) * .49 + (rough - .5) * .27);
-      lit += edge * (.23 + .61 * shade * pow(saturate(dot(f.light.xyz, -view)), 3.)) * f.sun.rgb;
-    } else if (material == 13) {
-      // Wet eyes, nose and the keratin of the hooves.
-      float glint = pow(saturate(dot(n, normalize(view + float3(.32, .84, .25)))), 64.);
-      float damp = 1. - smoothstep(.009, .014, col.r);
-      float pore = 1. - .55 * noise2(in.uv * 530.) * (1. - damp);
-      emission = mix(.16, 1., damp) * pore *
-                 ((.005 + .036 * edge) * environment(reflect(-view, n), f, sky) +
-                  (.22 * glint + .18 * shade * sheen));
-    } else {
-      // The blue sheen of a raven's flight feathers.
-      lit += float3(.11, .16, .27) * (edge + .4 * sheen);
-    }
-    return half4(half3(fogged(col * lit + emission, p, f)), 1);
-  }
-
+#include "Coat.metal"
   if (material == 1 || material == 8) {
     // Irregular boards with a bevel on the lower edge and a dark lap seam.
     float course = uv.y * 5.6;
@@ -1397,6 +1474,7 @@ fragment half4 mistFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)]]
   if (weight < .003)
     discard_fragment();
   float3 c = mix(float3(.66, .744, .768), float3(.97, .73, .57), f.exposure.y);
+  c *= mix(float3(1.), float3(.13, .24, .49), f.sun.w);
   float alpha = weight * weight * in.color.x;
   if (in.color.w > .5)
     return half4(half3(c), half(alpha * .78));
@@ -1509,3 +1587,4 @@ fragment half4 snowFragment(Out in [[stage_in]]) {
 }
 
 #include "Scans.metal"
+#include "Flora.metal"

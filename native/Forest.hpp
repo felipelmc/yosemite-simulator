@@ -1,7 +1,7 @@
 #pragma once
 #include "Valley.hpp"
 
-// World-locked, instanced conifers. One skeleton at all distances. Each tier
+// World-locked, instanced trees. One skeleton at all distances. Each tier
 // adds to the silhouette of the last, retaining existing branches at the same
 // locations as we get closer to a tree. Unit length is the individual height.
 struct PineVertex {
@@ -10,7 +10,16 @@ struct PineVertex {
   V4 material; // uv, reflected light, level of detail
 };
 struct PineMesh {
-  static constexpr int variants = 8;
+  static constexpr int variants = 14;
+  static int variant(const Instance &tree) {
+    // Preserve the eight original pine types and stable, sorted distance subsets.
+    float w = tree.info.w;
+    if (tree.info.y >= 2)
+      return 12 + int(w * 2);
+    if (tree.info.y >= 1)
+      return 8 + int(w * 4);
+    return int(w * 8);
+  }
   vector<PineVertex> vertices;
   vector<uint32_t> indices;
   int ends[4]{};
@@ -30,6 +39,10 @@ struct PineMesh {
   void stem(V3 a, V3 b, float r, float taper, float shade, int sides = 4) {
     V3 axis = simd_normalize(b - a);
     V3 right = simd_normalize(simd_cross(axis, V3{0, 1, 0})), up = simd_cross(right, axis);
+    if (prototype >= 8) {
+      a -= axis * (r * .51f);
+      b += axis * (r * taper * .62f);
+    }
     float length = simd_distance(a, b);
     int start = vertices.size();
     for (int i = 0; i <= sides; ++i) {
@@ -60,6 +73,10 @@ struct PineMesh {
                                     {.786f, .142f, .458f, .824f}};
     int variant = detail == 0 ? 0 : int(hash(prototype, order, 17) * 4);
     V4 atlas = shoots[variant];
+    if (prototype >= 8) {
+      float start = hash(prototype, order, 635) > .43f ? .5f : 0.f;
+      atlas = {.25f, .245f, start + .004f, start + .496f};
+    }
     for (int j = 0; j < 2; ++j) {
       float s = j * (1.f - .36f * curve);
       float angle = roll + j * twist;
@@ -99,10 +116,109 @@ struct PineMesh {
       indices.insert(indices.end(), {k, k + 1, k + 2});
     }
   }
+  // California black oak habit. Permanent scaffolds fork close to the ground,
+  // crook at each lateral and carry an irregular cloud of smaller leafy shoots.
+  // All tiers consume the same random stream, including during winter.
+  void oak() {
+    origin = .26f;
+    V3 up = {0, 1, 0};
+    int count = 6 + prototype % 3;
+    for (int j = 0; j < count; j++) {
+      float a = (j + .52f * rnd()) * 6.283185f / count;
+      V3 axis = {cosf(a), 0, sinf(a)}, cross = {-sinf(a), 0, cosf(a)};
+      float height = j == 0 ? .511f : .201f + .32f * rnd();
+      float reach = j == 0 ? .095f : (.23f + .155f * rnd()) * (prototype % 2 ? .9f : 1.08f);
+      float girth = .010f + .009f * rnd() + (j == 0 ? .005f : 0.f);
+      // Offset the forks vertically instead of a single radial whorl.
+      float borne = .26f - (j % 3) * .028f;
+      V3 root = up * borne;
+      for (int segment = 0; segment < 4; segment++) {
+        float t = .25f * (segment + 1);
+        V3 tip = up * (borne + height * t) + axis * reach * (t + .19f * (rnd() - .5f)) +
+                 cross * (rnd() - .5f) * .128f;
+        tip.y += .068f * (rnd() - .5f);
+        if (layer == 0) {
+          V3 kink = (root + tip) * .5f + cross * ((hash(segment, j, prototype) - .5f) * .042f) - up * .008f;
+          stem(root, kink, girth, .87f, 1.09f, segment == 0 ? 8 : 5);
+          stem(kink, tip, girth * .87f, .85f, 1.09f, segment == 0 ? 8 : 5);
+        }
+        girth *= .74f;
+        root = tip;
+        if (segment == 0)
+          continue;
+        for (int k = 0; k < 2; k++) {
+          float flank = k ? 1.f : -1.f;
+          V3 direction = axis * (.013f + .09f * rnd()) + up * (.04f + .109f * rnd()) +
+                         cross * flank * (.036f + .11f * rnd());
+          V3 bend = root + direction * .55f + axis * (rnd() - .5f) * .08f - up * .021f;
+          V3 end = root + direction;
+          if (layer == 0) {
+            stem(root, bend, girth * .61f, .73f, 1.12f, 4);
+            stem(bend, end, girth * .45f, .35f, 1.16f, 4);
+          }
+          if (rnd() < .105f)
+            continue;
+          float brightness = .65f + .43f * rnd() + .23f * t;
+          for (int m = 0; m < 6; m++) {
+            float theta = m * 2.4f + 1.67f * rnd();
+            V3 dir = axis * cosf(theta) + cross * sinf(theta);
+            V3 base = m % 2 ? bend : end;
+            V3 twig =
+                base + (dir * .084f + up * (.09f * rnd() - .012f) + direction * .33f) * (.72f + .57f * rnd());
+            // Tips divide once more, visible as fine branch tracery in winter.
+            if (layer == 1) {
+              V3 elbow =
+                  base + (twig - base) * .52f + up * ((hash(order, m, 31) - .5f) * .049f) + cross * .008f;
+              stem(base, elbow, .00175f, .61f, .91f, 3);
+              stem(elbow, twig, .0011f, .13f, 1.1f, 3);
+              V3 bud = elbow + dir * .029f - cross * .021f + up * (hash(order, m, 77) * .051f);
+              stem(elbow, bud, .0011f, .16f, 1.f, 3);
+            }
+            float spread = .059f + .038f * rnd();
+            float roll = (rnd() - .5f) * 1.82f;
+            spray(base, twig, spread, roll, brightness, m < 4 ? 0 : 1);
+            spray(base, twig, spread * .76f, roll + 1.61f, brightness * .89f, m % 2 ? 1 : 0);
+            for (int side : {-1, 1}) {
+              V3 fork = base + (twig - base) * (.29f + .4f * rnd());
+              V3 last = twig + dir * (.049f * rnd()) + up * (.095f * rnd() - .042f) + cross * (side * .037f);
+              spray(fork, last, .034f, roll + side * .85f, brightness * 1.16f, 2);
+              spray(twig, last, .024f, roll - side * .59f, brightness * 1.23f, 3);
+            }
+          }
+        }
+      }
+    }
+  }
+  // Bleached dead conifers with broken tops and a few splintered side branches.
+  void snag() {
+    for (int j = 0; j < 29; j++) {
+      origin = .19f + .73f * (j + rnd()) / 29.f;
+      float a = j * 2.4f + .9f * rnd();
+      V3 axis = {cosf(a), 0, sinf(a)}, up = {0, 1, 0}, cross = {-sinf(a), 0, cosf(a)};
+      float l = .027f + .15f * rnd();
+      V3 root = up * origin, elbow = root + l * (axis * .57f + up * (rnd() - .73f) * .54f);
+      V3 tip = elbow + l * (axis * .49f + cross * (rnd() - .5f) * .36f + up * (rnd() - .44f) * .68f);
+      if (layer == 0) {
+        stem(root, elbow, .0048f, .56f, 1.24f);
+        stem(elbow, tip, .0027f, .11f, 1.39f);
+        if (j % 3)
+          stem(elbow, tip - cross * l * .21f + up * l * .32f, .0019f, .11f, 1.26f, 3);
+      }
+    }
+  }
+
   void grow(int type) {
     prototype = type;
     for (layer = 0; layer < 4; layer++) {
       order = 0;
+      if (type >= 8) {
+        if (type < 12)
+          oak();
+        else
+          snag();
+        ends[layer] = indices.size();
+        continue;
+      }
       float skirt = .155f + .31f * rnd(), radius = .155f + .087f * rnd(), tilt = .07f + .33f * rnd();
       bool column = type % 3 == 0;
       if (column) {
@@ -171,6 +287,109 @@ struct PineMesh {
         }
       }
       ends[layer] = indices.size();
+    }
+  }
+};
+
+// Two lobed leaf sprays and ten distance silhouettes in one mipmapped atlas.
+// The latter are rendered from layer zero of the actual meshes at startup.
+struct CrownAtlas {
+  static constexpr int size = 1024;
+  vector<uint32_t> pixels = vector<uint32_t>(size * size, 0x001e4e37);
+  uint32_t color(V3 rgb) {
+    auto c = [](float v) { return uint32_t(clamp(v, 0.f, 255.f)); };
+    return 0xff000000u | c(rgb.x) | (c(rgb.y) << 8) | (c(rgb.z) << 16);
+  }
+  CrownAtlas() {
+    for (int type = 0; type < 2; type++) {
+      int y = type * 512;
+      auto stroke = [&](V2 a, V2 b, float w) {
+        for (float t = 0; t < 1; t += .001f) {
+          V2 p = a + t * (b - a);
+          for (int k = -w; k <= w; k++) {
+            int x = int(p.x) + k;
+            if (x > 0 && x < 511 && p.y >= 0 && p.y < 512)
+              pixels[(y + int(p.y)) * size + x] = color({91, 68, 37});
+          }
+        }
+      };
+      V2 base = {251, 506}, tip = {257, 75};
+      stroke(base, tip, 3);
+      for (int j = 0; j < 13; j++) {
+        float t = (.5f + j) / 13, side = (j % 2 ? 1.f : -1.f);
+        V2 start = base + (tip - base) * t;
+        V2 end = start + V2{side * (85 + 117 * sinf(t * 3.14f)), -38 - 65 * hash(j, 81)};
+        stroke(start, end, 1);
+        int count = type ? 18 : 12;
+        for (int k = 0; k < count; k++) {
+          int i = j * 48 + k + type * 1307;
+          float a = hash(i, 24) * 5.4f - .53f;
+          V2 p = start + (end - start) * ((k + .23f) / count) + V2{cosf(a), sinf(a)} * 17.f;
+          V2 axis = {cosf(a), sinf(a)}, cross = {-axis.y, axis.x};
+          float length = 17 + 19 * hash(i, 23), width = length * (.35f + .41f * hash(i, 77));
+          V3 pigment = {86 + 50 * hash(i, 73), 107 + 41 * hash(i, 224), 41 + 28 * hash(i, 20)};
+          pigment *= .53f + .67f * hash(i, 181);
+          for (int dz = -37; dz <= 37; dz++)
+            for (int dx = -37; dx <= 37; dx++) {
+              V2 delta = {float(dx), float(dz)};
+              float s = simd_dot(delta, axis) / length, z = simd_dot(delta, cross) / width;
+              if (fabsf(s) >= 1 || z * z > (1 - s * s) * (.78f + .22f * sinf(19 * s + 2 * z)))
+                continue;
+              int X = p.x + dx, Y = p.y + dz;
+              if (X < 8 || X >= 504 || Y < 8 || Y >= 504)
+                continue;
+              float vein = fabsf(z) < .05f ? .32f : .067f * cosf(24 * (s - .52f * fabsf(z)));
+              pixels[(y + Y) * size + X] = color(pigment * (.88f + .16f * z + vein + .083f * hash(X, Y)));
+            }
+        }
+      }
+    }
+  }
+  void project(const PineMesh &mesh, bool winter = false) {
+    int kind = mesh.prototype - 8;
+    bool oak = kind < 4;
+    if (oak && !winter)
+      project(mesh, true);
+    int side = winter ? 128 : 256;
+    int x = 512 + side * (kind % 2), y = (winter ? 768 : 0) + (kind / 2) * side;
+    float width = oak ? 1.53f : .55f, height = oak ? 1.23f : 1.06f;
+    for (int j = 0; j < side; j++) {
+      float t = height * j / side;
+      if (t > (oak ? .26f : 1.f))
+        break;
+      float radius = (oak ? .027f : .017f) * (1 - .81f * t) * side / width;
+      for (int k = -radius; k <= radius; k++)
+        pixels[(y + side - 1 - j) * size + x + side / 2 + k] = color({98, 78, 64});
+    }
+    for (int i = 0; i < mesh.ends[0]; i += 3) {
+      if (winter && mesh.vertices[mesh.indices[i]].material.x >= 0)
+        continue;
+      PineVertex v[3];
+      V2 p[3];
+      for (int j = 0; j < 3; j++) {
+        v[j] = mesh.vertices[mesh.indices[i + j]];
+        p[j] = {side * .5f + v[j].position.x * side / width, side - 1 - v[j].position.y * side / height};
+      }
+      V2 a = p[1] - p[0], b = p[2] - p[0];
+      float det = a.x * b.y - a.y * b.x;
+      if (fabsf(det) < .001f)
+        continue;
+      V2 lo = simd_min(p[0], simd_min(p[1], p[2])), hi = simd_max(p[0], simd_max(p[1], p[2]));
+      for (int v0 = std::max(0, int(lo.y)); v0 <= std::min(side - 1, int(hi.y)); v0++)
+        for (int u = std::max(0, int(lo.x)); u <= std::min(side - 1, int(hi.x)); u++) {
+          V2 r = V2{float(u), float(v0)} - p[0];
+          float t = (r.x * b.y - r.y * b.x) / det, s = (r.y * a.x - r.x * a.y) / det;
+          if (t < 0 || s < 0 || s + t > 1)
+            continue;
+          V4 uv = v[0].material * (1 - s - t) + v[1].material * t + v[2].material * s;
+          uint32_t pixel = color({95, 74, 55});
+          if (uv.x >= 0) {
+            pixel = pixels[int(uv.y * size) * size + int(uv.x * size)];
+            if (!(pixel >> 24))
+              continue;
+          }
+          pixels[(y + v0) * size + x + u] = pixel;
+        }
     }
   }
 };

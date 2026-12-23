@@ -1,5 +1,6 @@
 #include "Interface.hpp"
 #include "Film.hpp"
+#include "Observation.hpp"
 
 static bool testing = false;
 static NSString *testDir = nil;
@@ -18,6 +19,7 @@ static NSString *testDir = nil;
   bool running;
   bool taking;
   float lens;
+  Observation watch;
 }
 - (void)unlock;
 - (void)action:(int)id;
@@ -143,6 +145,8 @@ static NSString *testDir = nil;
   auto &p = e.player;
   auto &a = *sound;
   running = true;
+  if (action == Lens || action == Cycle || action == Teleport || action >= Spot)
+    watch.stop();
   if (action >= Spot && action < Spot + stopCount) {
     int i = action - Spot;
     if (ui.page == 1) {
@@ -267,6 +271,8 @@ static NSString *testDir = nil;
 }
 - (void)look:(NSEvent *)ev {
   auto &p = engine->player;
+  if (ev.deltaX || ev.deltaY)
+    watch.stop();
   p.yaw += ev.deltaX * .00235f / p.zoom;
   p.pitch = clamp(p.pitch - (float)ev.deltaY * .00235f / p.zoom, -1.48f, 1.48f);
 }
@@ -285,8 +291,14 @@ static NSString *testDir = nil;
 - (void)scrollWheel:(NSEvent *)event {
   if (ui.page)
     return;
-  lens =
-      clamp(lens * expf(event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? .007f : .085f)), 1.f, 5.f);
+  float scale = expf(event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? .007f : .085f));
+  if (watch.active()) {
+    float bias = watch.magnification;
+    float base = lens / bias;
+    watch.magnification = clamp(bias * scale, 1.f / base, Observation::maxZoom / base);
+  } else {
+    lens = clamp(lens * scale, 1.f, Observation::maxZoom);
+  }
 }
 - (void)keyUp:(NSEvent *)event {
   keys.erase(event.keyCode);
@@ -328,7 +340,15 @@ static NSString *testDir = nil;
     return;
   }
   keys.insert(k);
+  if (watch.active() &&
+      (k == 13 || k == 0 || k == 1 || k == 2 || k == 49 || (k >= 123 && k <= 126) || k == 116 || k == 121)) {
+    watch.stop();
+    lens = 1;
+  }
   switch (k) {
+  case 31:
+    ui.notice(watch.toggle(*engine, lens));
+    break;
   case 5:
     engine->toggleSun();
     ui.notice(engine->sunsetRun ? @"Passagem do tempo acelerada" : @"Sol em pausa");
@@ -384,6 +404,7 @@ static NSString *testDir = nil;
     auto down = [&](int code) -> float { return keys.count(code) ? 1 : 0; };
     p.yaw += (down(124) - down(123)) * dt * 1.61f / p.zoom;
     p.pitch = clamp(p.pitch + dt * 1.32f * (down(116) - down(121)), -1.48f, 1.48f);
+    watch.follow(e, lens, dt);
     p.zoom = lerp(p.zoom, lens, 1. - expf(-15 * dt));
     p.move(e.land, dt, down(13) + down(126) - down(1) - down(125), down(2) - down(0),
            NSEvent.modifierFlags & NSEventModifierFlagShift, down(49));
@@ -551,6 +572,13 @@ static NSString *testDir = nil;
   tap(34, @"i");
   if (e.sunsetRun || !e.bounce.enabled)
     exit(21);
+  [view action:Spot + 2];
+  tap(31, @"o");
+  if (!view->watch.active())
+    exit(22);
+  tap(31, @"o");
+  if (view->watch.active())
+    exit(23);
   [view action:Spot + 7];
   [view action:Cycle];
   if (!e.player.cycling)
@@ -592,6 +620,10 @@ static NSString *testDir = nil;
 
 int main(int argc, char **argv) {
   @autoreleasepool {
+    if (argc == 3 && strcmp(argv[1], "--sierra-reel") == 0 && !isatty(fileno(stdout)))
+      return film(false, nil, argv[2], false, true);
+    if (argc == 3 && strcmp(argv[1], "--sierra-board") == 0)
+      return film(true, ns(argv[2]), nullptr, false, true);
     if (argc == 3 && strcmp(argv[1], "--living-reel") == 0 && !isatty(fileno(stdout)))
       return film(false, nil, argv[2], true);
     if (argc == 3 && strcmp(argv[1], "--living-board") == 0)
@@ -605,6 +637,232 @@ int main(int argc, char **argv) {
     if (argc > 2 && strcmp(argv[1], "--test") == 0) {
       testing = true;
       testDir = ns(argv[2]);
+    }
+    if (argc == 3 && strcmp(argv[1], "--wildlife") == 0) {
+      Engine e(MTLCreateSystemDefaultDevice(), NSBundle.mainBundle.resourcePath.UTF8String);
+      auto &p = e.player;
+      auto save = [&](std::string file) {
+        e.capture(ns(std::string(argv[2]) + "/" + file + ".jpg"), 1920, 1080);
+      };
+      Observation camera;
+      float lens = 1;
+      auto advance = [&](int count) {
+        for (int j = 0; j < count; ++j) {
+          e.advance(1. / 60);
+          camera.follow(e, lens, 1.f / 60);
+          p.zoom = lerp(p.zoom, lens, 1 - expf(-.25f));
+        }
+      };
+      p.warp(e.land, 13974.3f, 8889, 345, 0);
+      V3 muzzle = e.bear.focus(e.land) - p.eye();
+      p.yaw = atan2f(muzzle.x, -muzzle.z);
+      p.pitch = atan2f(muzzle.y, hypotf(muzzle.x, muzzle.z));
+      p.zoom = 8.5f;
+      p.focusAt(simd_length(muzzle));
+      save("creek-bear");
+      p.zoom = 16.f;
+      p.yaw += .037f;
+      p.pitch += .0085f;
+      save("snout");
+      for (auto b : {&e.bear, &e.cinnamon}) {
+        V2 q = b->pos + Wildlife::direction(b->heading + (b->cinnamon ? .45f : .72f)) * 12.2f;
+        V2 d = b->pos + Wildlife::direction(b->heading) * .794f * b->scale - q;
+        p.warp(e.land, q.x, q.y, 0, 0);
+        p.yaw = atan2f(d.x, -d.y);
+        p.pitch = atan2f(e.land.y(b->pos.x, b->pos.y) + .771f * b->scale - p.eye().y, simd_length(d));
+        p.zoom = 15.5f;
+        p.focusAt(simd_length(d));
+        save(b->cinnamon ? "cinnamon-close" : "black-bear");
+      }
+      for (int stop : {3, 1, forestStop, 5, 2})
+        @autoreleasepool {
+          p.spawn(e.land, stop);
+          e.scatter();
+          advance(12);
+          NSString *notice = camera.toggle(e, lens);
+          int target = camera.target;
+          printf("%s: %s (subject %d)\n", spots[stop].label, notice.UTF8String, target);
+          int expected = stop == 3 ? 5 : stop == 1 ? 6 : stop == 2 ? 0 : 7;
+          if (target != expected)
+            return 76;
+          auto start = p.eye();
+          advance(85);
+          if (!camera.active() || p.zoom < 1.3f || simd_distance(p.eye(), start) > .001f)
+            return 77;
+          auto v = camera.get(e, target).point - p.eye();
+          V3 view = {sinf(p.yaw) * cosf(p.pitch), sinf(p.pitch), -cosf(p.yaw) * cosf(p.pitch)};
+          if (simd_dot(view, simd_normalize(v)) < .99f)
+            return 78;
+          save(stop == 3   ? "bear"
+               : stop == 1 ? "cinnamon"
+               : stop == 2 ? "stag"
+               : stop == 5 ? "creek"
+                           : "squirrel");
+          if (!e.groom.hair.count || e.groom.roots.empty() || p.focus < .5f || p.aperture < .9f)
+            return 86;
+          auto tex = e.target(1920, 1080, finalFormat);
+          double gpu = 0, startTime = CACurrentMediaTime();
+          int frames = 20;
+          for (int j = 0; j < frames; ++j)
+            @autoreleasepool {
+              advance(1);
+              Command cmd = e.render(tex);
+              [cmd waitUntilCompleted];
+              if (cmd.error)
+                fail(cmd.error.localizedDescription);
+              gpu += cmd.GPUEndTime - cmd.GPUStartTime;
+            }
+          printf("  %d hair clusters, tracking GPU %.2f ms, loop %.2f ms (1920x1080)\n", e.groom.hair.count,
+                 gpu * 1000 / frames, (CACurrentMediaTime() - startTime) * 1000 / frames);
+          camera.toggle(e, lens);
+          if (camera.active() || lens != 1.f)
+            return 79;
+          advance(20);
+          if (p.aperture > 0)
+            return 87;
+        }
+      p.spawn(e.land, 6);
+      camera.toggle(e, lens);
+      if (camera.active())
+        return 80;
+      p.warp(e.land, 13945.46, 8875.11, 215, 29);
+      save("oak");
+      p.warp(e.land, 17707.84, 8341.12, 215, 29);
+      save("leaves");
+      e.climate();
+      e.climate();
+      save("snow-oak");
+      e.climate();
+      p.warp(e.land, 10555, 10934.65, 322, -28);
+      save("lupine");
+      p.spawn(e.land, 2);
+      e.time = 7.;
+      auto d = Wildlife::flight(e.land, 0, e.time, e.fauna.climb) - p.eye();
+      p.yaw = atan2f(d.x, -d.z);
+      p.pitch = atan2f(d.y, hypotf(d.x, d.z));
+      p.zoom = 8;
+      p.focusAt(simd_length(d));
+      save("raven");
+      p.spawn(e.land, 1);
+      e.refresh = true;
+      e.daylight = 1.105f;
+      save("merced");
+      for (auto &animal : e.squirrels.animals) {
+        auto point = Squirrels::home(e.land, animal);
+        p.warp(e.land, point.x + 1.4f, point.z, 0, 0);
+        advance(185);
+        if (animal.action != Squirrels::Watching)
+          return 81;
+        if (animal.forest()) {
+          V3 refuge = e.squirrels.focus(e.land, p);
+          if (refuge.y < e.land.y(refuge.x, refuge.z) + 1.7f)
+            return 82;
+          p.spawn(e.land, forestStop);
+          camera.toggle(e, lens);
+          advance(64);
+          if (camera.target != 7)
+            return 83;
+          save("climb");
+          camera.toggle(e, lens);
+        }
+        p.spawn(e.land, animal.stop);
+        advance(555);
+        if (animal.action != Squirrels::Feeding || animal.phase != 0.f)
+          return 84;
+      }
+      for (auto bear : {&e.bear, &e.cinnamon}) {
+        auto origin = bear->pos;
+        p.warp(e.land, origin.x + 5, origin.y, 0, 0);
+        advance(145);
+        if (bear->flee <= 0 || bear->alert < .8f || !(simd_distance(origin, bear->pos) > .1f))
+          return 85;
+      }
+      printf("Five encounters, binoculars, escape, climb, return, foliage and snow OK\n");
+      return 0;
+    }
+    if (argc == 3 && strcmp(argv[1], "--sierra") == 0) {
+      Engine e(MTLCreateSystemDefaultDevice(), NSBundle.mainBundle.resourcePath.UTF8String);
+      auto &p = e.player;
+      auto save = [&](std::string file) {
+        return e.capture(ns(std::string(argv[2]) + "/" + file + ".jpg"), 1920, 1080);
+      };
+      p.spawn(e.land, 2);
+      p.pitch = -14 * rad;
+      save("flowers");
+      if (!e.flora.models[Flora::Lupine].instances.count || !e.flora.models[Flora::MulesEars].instances.count)
+        return 71;
+      p.spawn(e.land, 4);
+      p.pitch = -13 * rad;
+      save("shore");
+      if (!e.flora.models[Flora::Sedge].instances.count)
+        return 72;
+      p.spawn(e.land, 0);
+      e.climate();
+      e.toggleSun();
+      auto advance = [&](int n) {
+        while (n-- > 0)
+          e.advance(1. / 60);
+      };
+      advance(480);
+      save("last-sun");
+      p.spawn(e.land, 6);
+      auto first = save("glow");
+      advance(16 * 60);
+      auto last = save("blue-hour");
+      double darkening = 0;
+      // Exclude the horizon and foreground and sample the Half Dome massif.
+      for (int y = 450; y < 760; y++)
+        for (int x = 900; x < 1600; x++)
+          darkening += int(first[4 * (1920 * y + x) + 2]) - int(last[4 * (1920 * y + x) + 2]);
+      darkening /= 310 * 700;
+      if (darkening < 12 || fabsf(e.sunset() - Engine::twilightEnd) > .001f)
+        return 73;
+      advance(90);
+      if (e.sunset() >= Engine::twilightEnd)
+        return 74;
+      e.toggleSun();
+      p.spawn(e.land, 7);
+      save("lanterns");
+      printf("Late light over Half Dome: mean red channel fell %.1f/255; sunset reverses at 92 s\n",
+             darkening);
+      // At a fixed viewpoint only step the clock by a single 30 Hz frame.
+      // Count discontinuities, excluding the grass near the visitor.
+      p.spawn(e.land, 6);
+      auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:finalFormat
+                                                                     width:1280
+                                                                    height:720
+                                                                 mipmapped:NO];
+      desc.usage = MTLTextureUsageRenderTarget;
+      desc.storageMode = MTLStorageModeShared;
+      auto result = [e.gpu newTextureWithDescriptor:desc];
+      vector<uint8_t> prev(1280 * 720 * 4), next(prev.size());
+      float worst = 0;
+      double gpu = 0;
+      for (int i = 0; i <= 120; i++)
+        @autoreleasepool {
+          e.daylight = 1.074f + i / (30.f * 68.f);
+          e.refresh = true;
+          auto cmd = e.render(result);
+          [cmd waitUntilCompleted];
+          if (cmd.error)
+            fail(cmd.error.localizedDescription);
+          [result getBytes:next.data()
+               bytesPerRow:1280 * 4
+                fromRegion:MTLRegionMake2D(0, 0, 1280, 720)
+               mipmapLevel:0];
+          if (i) {
+            int n = 0;
+            for (int k = 1280 * 190; k < 1280 * 570; k++)
+              n += abs(int(next[4 * k + 2]) - int(prev[4 * k + 2])) > 40;
+            worst = std::max(worst, n * 100.f / (1280 * 380));
+            gpu += cmd.GPUEndTime - cmd.GPUStartTime;
+          }
+          prev.swap(next);
+        }
+      printf("120 moving-sun intervals over Glacier Point, 1280x720, %.2f ms GPU, peak %.4f%% changing "
+             ">40/255 in red\n",
+             gpu * 1000 / 120, worst);
+      return worst > .75f ? 75 : 0;
     }
     if (argc == 3 && strcmp(argv[1], "--living") == 0) {
       Engine e(MTLCreateSystemDefaultDevice(), NSBundle.mainBundle.resourcePath.UTF8String);
@@ -672,6 +930,12 @@ int main(int argc, char **argv) {
       p.warp(e.land, 10552, 10931, 0, -6);
       p.zoom = 2.25f;
       save("portrait");
+      V3 head = V3{10552.79f, e.land.y(buck.pos.x, buck.pos.y) + 1.41f, 10925.85f} - p.eye();
+      p.yaw = atan2f(head.x, -head.z);
+      p.pitch = atan2f(head.y, hypotf(head.x, head.z));
+      p.zoom = 5.15f;
+      p.focusAt(simd_length(head));
+      save("buck");
       p.spawn(e.land, 2);
       p.mount();
       advance(90);

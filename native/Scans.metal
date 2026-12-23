@@ -28,10 +28,11 @@ vertex Out scanVertex(uint id [[vertex_id]], uint idx [[instance_id]], constant 
 fragment half4 scanFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)]],
                             texture3d<float> upper [[texture(32)]], texture3d<float> lower [[texture(33)]],
                             texture2d<float> reliefGI [[texture(34)]],
-                            texture2d<float> albedo [[texture(21)]], texture2d<float> nr [[texture(22)]],
-                            texture2d<float> grain [[texture(23)]], texture2d<float> dem [[texture(0)]],
-                            texture2d<float> route [[texture(1)]], texture2d<float> baked [[texture(3)]],
-                            depth2d<float> sm [[texture(16)]], texture2d<float> sky [[texture(13)]]) {
+                            texture2d<float> ridges [[texture(36)]], texture2d<float> albedo [[texture(21)]],
+                            texture2d<float> nr [[texture(22)]], texture2d<float> grain [[texture(23)]],
+                            texture2d<float> dem [[texture(0)]], texture2d<float> route [[texture(1)]],
+                            texture2d<float> baked [[texture(3)]], depth2d<float> sm [[texture(16)]],
+                            texture2d<float> sky [[texture(13)]]) {
   float3 p = in.world, view = normalize(f.eye.xyz - p);
   bool wood = abs(in.color.w) > 1.5;
   float3 surface = normalize(in.n);
@@ -62,7 +63,7 @@ fragment half4 scanFragment(Out in [[stage_in]], constant Frame &f [[buffer(0)]]
       max(moisture(p, n, f), smoothstep(.025, .28, river) * (1. - smoothstep(.08, .73, p.y - terrain + .49)));
   float snow = f.exposure.z * smoothstep(.36, .87, mix(surface.y, n.y, .38));
   col = mix(col, float3(.74, .8, .85), snow);
-  float sun = mountainLight(p, mix(aux.g, aux.b, f.exposure.y), f, reliefGI);
+  float sun = sunlightAt(p, f, reliefGI, ridges);
   float shade = sun * visibility(p, surface, f, sm);
   float3 ambient =
       mix(float3(.156, .132, .089), float3(.35, .444, .575), saturate(.54 + .46 * n.y)) * f.exposure.x;

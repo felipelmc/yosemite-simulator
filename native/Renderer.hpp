@@ -19,7 +19,7 @@ constexpr auto finalFormat = MTLPixelFormatBGRA8Unorm_sRGB;
 constexpr auto zformat = MTLPixelFormatDepth32Float;
 struct Frame {
   V4 eye, forward, right, up, light, haze, sun, photo, exposure, params, shadowX, shadowY, shadowZ, anchor,
-      flow, phase, pool, visitor, field;
+      flow, phase, pool, visitor, field, solar, subject, optics;
   std::array<V4, 12> contacts, prints;
 };
 inline NSString *ns(const std::string &s) {
@@ -56,13 +56,27 @@ struct Batch {
   int count = 0;
 };
 #include "Bounce.hpp"
+#include "Range.hpp"
 #include "Scans.hpp"
+#include "Flora.hpp"
 #include "Wildlife.hpp"
+#include "Bear.hpp"
+#include "Squirrels.hpp"
+#include "Groom.hpp"
 struct Engine {
   Bounce bounce;
+  RangeLight mountains;
   Wildlife fauna;
+  Bear bear;
+  Bear cinnamon{true};
+  Squirrels squirrels;
   Batch animals;
+  Groom groom;
   Scans scans;
+  Flora flora;
+  // 0...1 is the original 68-second afternoon. Continue for 24 seconds
+  // through the last direct light on the high ridges into civil twilight.
+  static constexpr float twilightEnd = 92.f / 68.f;
   float daylight = 0;
   bool sunsetRun = false;
   float sunDirection = 1;
@@ -70,7 +84,7 @@ struct Engine {
   void toggleSun() {
     if (!sunsetRun) {
       daylight = sunset();
-      if (daylight > .999f)
+      if (daylight >= twilightEnd)
         sunDirection = -1;
       else if (daylight < .001f)
         sunDirection = 1;
@@ -107,9 +121,12 @@ struct Engine {
   void advance(double dt) {
     time += dt;
     fauna.advance(land, player, dt);
+    bear.advance(land, player, dt);
+    cinnamon.advance(land, player, dt);
+    squirrels.advance(land, player, dt);
     if (sunsetRun) {
-      daylight = clamp(daylight + float(dt) * sunDirection / 68.f, 0.f, 1.f);
-      if (daylight >= 1.f || daylight <= 0.f)
+      daylight = clamp(daylight + float(dt) * sunDirection / 68.f, 0.f, twilightEnd);
+      if (daylight >= twilightEnd || daylight <= 0.f)
         sunDirection = -sunDirection;
     }
     if (weather != 2)
@@ -124,8 +141,10 @@ struct Engine {
     int counts[4]{};
   };
   std::array<Crown, PineMesh::variants> pines;
+  Texture leafAtlas = nil;
   Batch local[12], model[4];
   int lastX = -999, lastZ = -999, weather = 0;
+  bool lastSnow = false;
   double time = 0;
   float quality = 1.24f;
   V3 lightCenter{};
@@ -142,6 +161,7 @@ struct Engine {
     if (!lib)
       fail(e.localizedDescription);
     bounce.load(gpu, lib);
+    mountains.load(gpu, lib);
     terrain = pipeline(@"landVertex", @"landFragment");
     sky = pipeline(@"fullscreen", @"skyFragment");
     plant = pipeline(@"foliageVertex", @"foliageFragment");
@@ -211,16 +231,22 @@ struct Engine {
     makeGrid();
     makeDrops();
     scans.load(*this);
+    flora.load(*this);
+    groom.load(*this);
     forest = buffer(land.trees);
+    CrownAtlas atlas;
     for (int variant = 0; variant < PineMesh::variants; variant++) {
       PineMesh pine;
       pine.grow(variant);
+      if (variant >= 8)
+        atlas.project(pine);
       auto &dst = pines[variant];
       dst.mesh = buffer(pine.vertices);
       dst.indices = buffer(pine.indices);
       for (int i = 0; i < 4; i++)
         dst.counts[i] = pine.ends[i];
     }
+    leafAtlas = data(atlas.size, atlas.size, MTLPixelFormatRGBA8Unorm_sRGB, atlas.pixels.data(), 4, true);
     player.spawn(land, 0);
     fprintf(stderr, "Metal %s · %zu trees · %d terrain triangles\n", gpu.name.UTF8String, land.trees.size(),
             ixCount / 3);
@@ -365,8 +391,9 @@ struct Engine {
   }
   void scatter() {
     int cx = roundf(player.x / 10) * 10, cz = roundf(player.z / 10) * 10;
-    if (cx == lastX && cz == lastZ)
+    if (cx == lastX && cz == lastZ && lastSnow == (weather == 2))
       return;
+    lastSnow = weather == 2;
     lastX = cx;
     lastZ = cz;
     refresh = true;
@@ -374,6 +401,8 @@ struct Engine {
     vector<Instance> v[12];
     land.solid.clear();
     vector<uint8_t> shade(1024 * 1024);
+    // Habitat stays fixed. Only ground shading follows leaf loss.
+    vector<uint8_t> winterShade(lastSnow ? shade.size() : 0);
     // Centimetre-scale ground occlusion. Only the stable core of each tuft contributes.
     vector<uint8_t> roots(1024 * 1024);
     auto rootShadow = [&](float x, float z, float h) {
@@ -388,7 +417,7 @@ struct Engine {
           q = std::min(255.f, q + dark * a * a);
         }
     };
-    auto dab = [&](float x, float z, float radius, float amount) {
+    auto dab = [&](float x, float z, float radius, float amount, float winter = 1.f) {
       const int ix = 512 + roundf((x - cx) * 2), iz = 512 + roundf((z - cz) * 2);
       int r = ceilf(radius * 2);
       if (r == 0 || ix - r < 0 || ix + r >= 1024 || iz - r < 0 || iz + r >= 1024)
@@ -397,8 +426,10 @@ struct Engine {
         for (int v = -r; v <= r; v++) {
           float w = 1.f - float(u * u + v * v) / (r * r);
           if (w > 0) {
-            auto &o = shade[(iz + v) * 1024 + ix + u];
-            o = std::min(255.f, o + w * w * amount);
+            auto index = (iz + v) * 1024 + ix + u;
+            shade[index] = std::min(255.f, shade[index] + w * w * amount);
+            if (lastSnow)
+              winterShade[index] = std::min(255.f, winterShade[index] + w * w * amount * winter);
           }
         }
     };
@@ -415,18 +446,22 @@ struct Engine {
         float x = tree.pos.x, z = tree.pos.z, y = tree.pos.y, h = tree.pos.w;
         float range = hypotf(x - cx, z - cz);
         if (range <= 248) {
-          dab(x, z, h * .29f, 120);
-          dab(x + h * .32f, z - h * .23f, h * .32f, 82);
+          bool oak = tree.info.y >= 1 && tree.info.y < 2;
+          bool snag = tree.info.y >= 2;
+          dab(x, z, h * (oak ? .49f : snag ? .15f : .29f), snag ? 62 : 120, oak ? .23f : 1.f);
+          if (!snag)
+            dab(x + h * .32f, z - h * .23f, h * (oak ? .48f : .32f), 82, oak ? .14f : 1.f);
         }
         if (range > 152)
           continue;
         v[1].push_back(tree);
         if (range > 65)
           continue;
-        land.solid.push_back({x, z, h * (.012f + .008f * tree.info.z)});
+        float girth = tree.info.y >= 1 && tree.info.y < 2 ? 1.66f : 1.f;
+        land.solid.push_back({x, z, h * girth * (.012f + .008f * tree.info.z)});
         // Tapered, terrain-following roots. All randomness belongs to the tree.
         if (h > 9 && range < 53) {
-          float r = h * (.0116f + .008f * tree.info.z);
+          float r = h * girth * (.0116f + .008f * tree.info.z);
           for (int j = 0; j < 7; j++) {
             float az = tree.info.x + j * .8976f, length = r * (2.3 + 2.5 * hash(k, j, 48));
             V3 first = {x, y + .28f * r, z};
@@ -635,9 +670,10 @@ struct Engine {
         }
       }
     bounce.scatter(gpu, land, lightCenter, v);
+    flora.scatter(*this, cx, cz, shade, dab);
     scans.scatter(*this, cx, cz, v[5], dab);
     tex[31] = data(1024, 1024, MTLPixelFormatR8Unorm, roots.data(), 1);
-    tex[24] = data(1024, 1024, MTLPixelFormatR8Unorm, shade.data(), 1);
+    tex[24] = data(1024, 1024, MTLPixelFormatR8Unorm, (lastSnow ? winterShade : shade).data(), 1);
     for (int i = 1; i < 12; i++)
       local[i] = {buffer(v[i]), (int)v[i].size()};
   }
@@ -646,6 +682,8 @@ struct Engine {
     bool snow = weather == 2;
     float phase = sunset();
     float dusk = smooth(.17f, 1.f, phase);
+    float night = smooth(.985f, twilightEnd, phase);
+    float gold = smooth(.82f, 1.20f, phase);
     float az = lerp(232, 276, phase) * rad, alt = lerp(43, 9, phase) * rad;
     V3 sun = {cosf(alt) * sinf(az), sinf(alt), -cosf(alt) * cosf(az)};
     V3 sunX = simd_normalize(simd_cross(sun, V3{0, 1, 0}));
@@ -696,6 +734,7 @@ struct Engine {
       f.prints[idx].w *= smooth(0.f, 4.f, float(k + 1) - fraction);
     }
     f.eye = vec(player.eye(), time);
+    f.optics = {player.focus, player.aperture * smooth(1.8f, 3.7f, player.zoom), player.zoom, 0};
     f.field = vec(bounce.origin, bounce.enabled ? 1.f : 0.f);
     float gap = 10000;
     for (int j = 0; j < stopCount; j++)
@@ -705,12 +744,16 @@ struct Engine {
     f.right = vec(right, focal / aspect);
     f.up = vec(up, focal);
     f.light = vec(sun, az);
-    f.sun =
-        snow ? V4{.13, .135, .14, 1} : V4{1.82, 1.544, 1.184, 1} * (1 - dusk) + V4{1.34, .65, .29, 1} * dusk;
-    f.haze = snow ? V4{.53, .60, .69, .00027}
-                  : V4{.42, .55, .71, .000061} * (1 - dusk) + V4{.53, .36, .33, .000115} * dusk;
+    V3 direct = V3{1.82, 1.544, 1.184} * (1 - dusk) + V3{1.68, .892, .38} * dusk;
+    direct += gold * V3{.24, -.30, -.244};
+    direct *= 1.f - smooth(1.14f, 1.28f, phase);
+    f.sun = snow ? V4{.13, .135, .14, 0} : vec(direct, night);
+    V4 airlight = V4{.35, .506, .69, .000068} * (1 - dusk) + V4{.39, .313, .347, .000095} * dusk;
+    f.haze =
+        snow ? V4{.53, .60, .69, .00027} : airlight * (1 - night) + V4{.056, .084, .159, .000139} * night;
     f.photo = {a.x, land.y(a.x, a.z) + 1.69f, a.z, a.anchor * rad};
-    f.exposure = {snow ? 1.53f : lerp(.91f, .74f, dusk), dusk, float(snow), float(anchor)};
+    f.exposure = {snow ? 1.53f : lerp(.91f, .70f, dusk) * (1 - .681f * night), dusk, float(snow),
+                  float(anchor)};
     f.params = {0, plane, 0, cutoff[anchor]};
     // Keep the shadow grid on world-space texels when the scenery cell changes.
     auto shadowAxis = [&](V3 axis) {
@@ -778,6 +821,8 @@ struct Engine {
       }
     if (pass != 2) {
       bounce.bind(enc);
+      [enc setFragmentTexture:mountains.ridges atIndex:36];
+      [enc setFragmentTexture:groom.sunDepth atIndex:39];
       [enc setFragmentTexture:skies[1] atIndex:35];
       [enc setRenderPipelineState:sky];
       [enc setDepthStencilState:always];
@@ -793,6 +838,7 @@ struct Engine {
     [enc setVertexBuffer:model[0].buf offset:0 atIndex:3];
     [enc setVertexBuffer:forest offset:0 atIndex:1];
     [enc setVertexBuffer:pines[0].mesh offset:0 atIndex:4];
+    [enc setFragmentTexture:leafAtlas atIndex:38];
     float sx = sinf(player.yaw), sz = -cosf(player.yaw);
     // Bound the horizontal footprint of all four viewport rays, including
     // bike roll, binocular zoom and the extra margin in the reflection pass.
@@ -837,10 +883,10 @@ struct Engine {
           continue;
         if (pass != 2 && nearAxis > 0 &&
             fabsf(x * sz - z * sx) * nearAxis - (x * sx + z * sz) * lateral >
-                (1.f + .59f * ob.pos.w) * hypotf(nearAxis, lateral))
+                (1.f + (ob.info.y >= 1.f ? .96f : .59f) * ob.pos.w) * hypotf(nearAxis, lateral))
           continue;
         int tier = d2 < sq(14) ? 3 : d2 < sq(34) ? 2 : d2 < sq(72) ? 1 : 0;
-        buckets[int(ob.info.w * PineMesh::variants) % PineMesh::variants][tier].push_back(ob);
+        buckets[PineMesh::variant(ob)][tier].push_back(ob);
       }
       vector<Instance> list;
       list.reserve(local[1].count);
@@ -898,11 +944,14 @@ struct Engine {
                                         : lengths[kind])
             instanceCount:b.count];
     }
+    flora.draw(enc, pass, weather);
     scans.draw(enc, pass);
     if (animals.count) {
       [enc setRenderPipelineState:pass == 2 ? detailShadow : detail];
       [enc setVertexBuffer:animals.buf offset:0 atIndex:1];
       [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:animals.count];
+      if (!pass)
+        groom.draw(enc);
     }
     if (hypotf(18142 - player.x, 10622 - player.z) < 340) {
       [enc setRenderPipelineState:pass == 2 ? detailShadow : detail];
@@ -973,13 +1022,20 @@ struct Engine {
     }
     if (updateCells)
       scatter();
-    const auto &faunaMesh = fauna.mesh(land, player, time);
+    fauna.mesh(land, player, time);
+    size_t deerEnd = fauna.vertices.size();
+    bear.append(land, player, time, fauna.vertices);
+    cinnamon.append(land, player, time, fauna.vertices);
+    size_t bearEnd = fauna.vertices.size();
+    squirrels.append(land, player, time, fauna.vertices);
+    const auto &faunaMesh = fauna.vertices;
     animals = faunaMesh.empty() ? Batch{} : Batch{buffer(faunaMesh), int(faunaMesh.size())};
     auto f = frame(w, h);
     tex[13] = skies[weather == 2 ? 2 : 0];
     tex[14] = photos[std::min(6, player.photoAnchor())];
     Command cmd = [queue commandBuffer];
     if (refresh || time - shadowTime >= 1. / (sunsetRun ? 30. : 15.) - 1e-6 || time < shadowTime) {
+      mountains.update(cmd, f, tex[0]);
       cachedX = f.shadowX;
       cachedY = f.shadowY;
       cachedZ = f.shadowZ;
@@ -989,10 +1045,12 @@ struct Engine {
       refresh = false;
     } else {
       // Reuse the exact projection which wrote the cached shadow texture.
+      f.solar = mountains.basis;
       f.shadowX = cachedX;
       f.shadowY = cachedY;
       f.shadowZ = cachedZ;
     }
+    groom.prepare(*this, f, cmd, deerEnd, bearEnd);
     if (f.anchor.w > .5)
       scene(cmd, f, tex[17], reflectionZ, 1);
     scene(cmd, f, tex[18], tex[19], 0);
@@ -1005,7 +1063,8 @@ struct Engine {
     auto light = begin(cmd, rays, nil);
     constants(light, f);
     [light setRenderPipelineState:shaft];
-    [light setFragmentTexture:tex[3] atIndex:3];
+    [light setFragmentTexture:mountains.ridges atIndex:36];
+    [light setFragmentTexture:bounce.relief atIndex:34];
     [light setFragmentTexture:tex[18] atIndex:18];
     [light setFragmentTexture:tex[16] atIndex:16];
     [light setFragmentTexture:tex[19] atIndex:19];

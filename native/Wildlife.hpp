@@ -37,7 +37,9 @@ struct Wildlife {
       for (int i = cell.first; i < cell.first + cell.n; ++i) {
         auto &tree = land.trees[i];
         if (sq(tree.pos.x - spots[2].x) + sq(tree.pos.z - spots[2].z) < sq(102))
-          timber.push_back({tree.pos.x, tree.pos.z, tree.pos.w * (.012f + .008f * tree.info.z)});
+          timber.push_back({tree.pos.x, tree.pos.z,
+                            tree.pos.w * (.012f + .008f * tree.info.z) *
+                                (tree.info.y >= 1 && tree.info.y < 2 ? 1.66f : 1.f)});
       }
     }
   }
@@ -183,6 +185,7 @@ struct Wildlife {
     V3 origin, forward, up, right;
     float scale;
     bool close;
+    float detail = 0;
     V3 rotate(V3 v) const { return forward * v.x + up * v.y + right * v.z; }
     V3 world(V3 v) const { return origin + rotate(v) * scale; }
     static V3 norm(V3 v) { return v / sqrtf(std::max(1e-14f, simd_length_squared(v))); }
@@ -195,7 +198,7 @@ struct Wildlife {
       output.push_back(b);
       output.push_back(c);
     }
-    enum Marking { Plain, Pelt, Bib, Face, Ear, Haunch, Shoulder };
+    enum Marking { Plain, Pelt, Bib, Face, Ear, Haunch, Shoulder, Beam, Jaw, Muzzle };
     static V3 marked(Marking style, V3 c, float vertical, float u) {
       V3 ivory = {.595, .526, .432};
       switch (style) {
@@ -207,11 +210,30 @@ struct Wildlife {
         return blend(c, ivory,
                      .68f * smooth(-.66, -.98, vertical) * smooth(.44, .07, u) * smooth(.06, .19, u));
       case Bib:
-        return blend(c, ivory, smooth(-.55, -.96, vertical) * smooth(.29, .83, u));
-      case Face:
-        return c * (1.f - .26f * smooth(.31f, .99f, vertical) * smooth(.28f, .73f, u));
-      case Ear:
-        return blend(c, {.58, .38, .27}, smooth(.09, .83, vertical) * smooth(.99, .67, u));
+        c *= 1.f - .39f * smooth(.21, .89, vertical) * smooth(.18, .59, u);
+        return blend(c, ivory * .75f, smooth(-.39, -.95, vertical) * smooth(.4, .88, u));
+      case Face: {
+        // Forehead shield, pale orbital halo and chin transition on the skin
+        // itself so the markings taper away without separate raised patches.
+        float mask = smooth(.29f, .91f, vertical) * smooth(.05, .33, u) * smooth(.77, .48, u);
+        c = blend(c, V3{.035, .024, .015}, mask * .82f);
+        float halo = sq((u - .387f) * 6.11f) + sq((vertical - .31f) * 2.52f);
+        c = blend(c, ivory, .51f * smooth(1.06f, .12f, halo));
+        float cheek = smooth(-.38, -.89, vertical) * smooth(.23, .74, u);
+        return blend(c, ivory * .83f, cheek);
+      }
+      case Ear: {
+        float rim = smooth(.67, .17, vertical);
+        V3 inner = blend({.034, .022, .015}, {.29, .136, .071}, smooth(.08, .71, u));
+        inner = blend(inner, ivory * .83f, smooth(.91, .31, vertical));
+        c = blend(c, inner, smooth(-.05, .22, vertical));
+        return blend(c, {.034, .025, .019},
+                     .86f * std::max(smooth(.78, .99, u), rim * smooth(-.32, .0, vertical)));
+      }
+      case Beam:
+        return c;
+      case Jaw:
+        return blend(c, ivory, smooth(.01, -.89, vertical) * .43f);
       default:
         return c;
       }
@@ -220,7 +242,7 @@ struct Wildlife {
               V3 lateral = {0, 0, 1}, int material = 12) {
       auto rings = shape.begin();
       int count = int(shape.size());
-      if (count < 2 || count > 18 || sides < 3 || sides > 20)
+      if (count < 2 || count > 18 || sides < 3 || sides > 32)
         return;
       // Interpolate a smooth silhouette between the anatomical landmarks
       // without changing the actual locations of joints or the hoof soles.
@@ -242,20 +264,48 @@ struct Wildlife {
       }
       if (!close)
         sides = std::max(5, sides * 2 / 3);
-      V2 angles[20];
+      V2 angles[32];
       for (int j = 0; j < sides; j++)
         angles[j] = direction(j * tau / sides);
-      V3 pts[35][20];
+      // UV is measured in metres along a central streamline and around
+      // the surface. Unwrap the seam on the last strip, not across every ring.
+      float band = style == Beam                                      ? 2
+                   : style == Ear                                     ? 3
+                   : style == Face || style == Muzzle || style == Jaw ? 1
+                                                                      : 0;
+      float radius = .001f;
+      for (int i = 0; i < count; ++i)
+        radius += .5f * (rings[i].width + rings[i].depth) / count;
+      float offset = band * 2.f + .023f;
+      float arc = 0;
+      V3 pts[35][32];
       for (int i = 0; i < count; ++i) {
         V3 axis = norm(rings[std::min(count - 1, i + 1)].p - rings[std::max(0, i - 1)].p);
         V3 vertical = norm(simd_cross(lateral, axis));
         V3 wide = simd_cross(axis, vertical);
-        for (int j = 0; j < sides; ++j)
-          pts[i][j] =
-              rings[i].p + vertical * (angles[j].x * rings[i].depth) + wide * (angles[j].y * rings[i].width);
+        for (int j = 0; j < sides; ++j) {
+          float depth = angles[j].x * rings[i].depth;
+          float width = angles[j].y * rings[i].width;
+          float u = float(i) / (count - 1);
+          if (style == Ear) {
+            float raised = smooth(.03, .27, u) * smooth(1, .81, u);
+            depth += raised * (.034f * sq(angles[j].y) - .019f);
+          } else if (style == Beam) {
+            float ridge = 1.f + .052f * sinf(j * tau * 6 / sides + u * 3.6f) +
+                          .046f * cosf(j * tau * 3 / sides + u * 1.3f);
+            width *= ridge;
+            depth *= ridge;
+          } else if (style == Face) {
+            float orbit = sq((u - .387f) * 7.8f) + sq((angles[j].x - .31f) * 3.31f);
+            width *= 1.f - .05f * smooth(.95, .0, orbit);
+          }
+          pts[i][j] = rings[i].p + vertical * depth + wide * width;
+        }
       }
-      DetailVertex rows[2][20];
+      DetailVertex rows[2][32];
       for (int i = 0; i < count; i++) {
+        if (i > 0)
+          arc += simd_length(rings[i].p - rings[i - 1].p);
         auto *now = rows[i % 2], *prev = rows[1 - i % 2];
         for (int j = 0; j < sides; ++j) {
           V3 along = pts[std::min(count - 1, i + 1)][j] - pts[std::max(0, i - 1)][j];
@@ -269,11 +319,23 @@ struct Wildlife {
             normal = norm(blend(normal, flow, .93f * smooth(.33f, .08f, u)));
           }
           V3 color = marked(style, rings[i].colour, angles[j].x, u);
+          if (style == Bib || style == Pelt) {
+            // The lower neck and brisket share one broad mass. Use its
+            // normal at the boundary even when the animal turns its head.
+            float weight = style == Bib ? smooth(.49, .19, u) : smooth(.54, .81, u);
+            V3 center = style == Bib ? rings[1].p - V3{-.01f, .066f, 0} : rings[count - 7].p;
+            V3 chest = norm((pts[i][j] - center) * V3{.89f, .77f, 1.38f});
+            normal = norm(blend(normal, chest, .89f * weight));
+          }
           now[j] = at(pts[i][j], normal, color, material);
+          now[j].pos.w = arc;
+          now[j].normal.w = offset + tau * radius * j / sides;
         }
         if (i == 0 || i == count - 1) {
           V3 n = norm(rings[i].p - rings[i ? i - 1 : 1].p);
           auto center = at(rings[i].p, n, rings[i].colour, material);
+          center.pos.w = arc;
+          center.normal.w = offset;
           for (int j = 0; j < sides; ++j) {
             int next = (j + 1) % sides;
             triangle(center, now[i ? j : next], now[i ? next : j]);
@@ -282,8 +344,42 @@ struct Wildlife {
         if (i)
           for (int j = 0; j < sides; ++j) {
             int next = (j + 1) % sides;
-            triangle(prev[j], prev[next], now[j]);
-            triangle(now[j], prev[next], now[next]);
+            auto a = prev[next], b = now[next];
+            if (!next) {
+              a.normal.w += tau * radius;
+              b.normal.w += tau * radius;
+            }
+            triangle(prev[j], a, now[j]);
+            triangle(now[j], a, b);
+            if (detail > 0 && material == 12 &&
+                (style == Pelt || style == Bib || style == Ear || style == Face || style == Haunch ||
+                 style == Shoulder || style == Jaw)) {
+              // A scattered outer layer of guard hairs breaks the silhouette.
+              // Each root stays at fixed barycentric coordinates on the skin.
+              int samples = style == Pelt ? 4 : style == Bib || style == Ear ? 3 : 1;
+              V3 dir = norm(rings[i].p - rings[i - 1].p);
+              if (style == Pelt || style == Face || style == Jaw)
+                dir = -dir;
+              for (int k = 0; k < samples; k++) {
+                float u = hash(i, j, 2 * k + 1), v = hash(j, i, 2 * k + 2);
+                V3 root =
+                    blend(blend(pts[i - 1][j], pts[i - 1][next], v), blend(pts[i][j], pts[i][next], v), u);
+                V3 n = norm(simd_cross(pts[i][next] - pts[i][j], pts[i][j] - pts[i - 1][j]));
+                V3 across = norm(simd_cross(n, dir));
+                float len = style == Face ? .005f : style == Ear ? .012f : style == Bib ? .024f : .017f;
+                float length = len * detail * (.4f + .6f * hash(i, k, j));
+                V3 hair = norm(dir + across * (hash(k, j, i) - .5f) * .59f + n * (.26f + .51f * v));
+                V3 width = across * (detail * (.00052f + .00085f * u));
+                auto base = now[j];
+                base.material.xyz = blend(prev[j].material.xyz, now[j].material.xyz, u) * (.62f + .61f * v);
+                auto l = base, r = base, t = base;
+                l.pos.xyz = world(root - width - n * .00034f);
+                r.pos.xyz = world(root + width - n * .00034f);
+                t.pos.xyz = world(root + hair * length);
+                t.material.xyz *= 1.22f;
+                triangle(l, r, t);
+              }
+            }
           }
       }
     }
@@ -311,245 +407,435 @@ struct Wildlife {
       float flight = saturate01((cycle - stance) / (1 - stance));
       float progression = cycle < stance ? cycle / stance : 1.f - smooth(0, 1, flight);
       float offset = stride * (.5f - progression) * stance * lerp(1.02f, 2.28f, run);
-      float lift = sinf(flight * tau * .5f) * std::max(stride, d.pivot) * lerp(.093f, .39f, run);
-      float x = (rear ? -.419f : .399f) + offset + (s < 0 ? .028f : -.028f), z = s * .121f;
+      float lift =
+          std::max(0.f, sinf(flight * tau * .5f)) * std::max(stride, d.pivot) * lerp(.091f, .354f, run);
+      float tuck = lift * (.67f + .42f * cosf(flight * tau * .5f));
+      // A resting deer transfers weight to one hind leg. Keep the four
+      // hooves staggered along the ground even when seen in profile.
+      float rest = (rear ? -.083f : .069f) * s * (1.f - stride) * (.94f + .17f * sinf(d.heading));
+      float x = (rear ? -.447f : .382f) + offset + rest, z = s * (rear ? .107f : .113f);
       float foot = ground(land, x, z) + lift;
       V3 toe = {x, foot + .033f, z};
-      V3 ankle = toe + V3{-.058f - lift * .13f, .078f, 0};
-      V3 joint = {rear ? -.397f : .361f, body + (rear ? .878f : .835f), s * .101f};
-      V3 elbow = joint + V3{(rear ? .128f : -.055f) + offset * .34f + lift * .25f, -.258f, s * .018f};
+      V3 ankle = toe + V3{-.042f + tuck * .079f, .084f + tuck * .061f, 0};
+      V3 joint = {rear ? -.389f : .341f, body + (rear ? .878f : .847f), s * .095f};
+      V3 elbow = joint + V3{(rear ? .107f : -.052f) + offset * .27f + tuck * (rear ? .23f : .16f),
+                            -.258f + .098f * lift, s * .018f};
       // Two-link inverse kinematics in the sagittal plane.
       V3 axis = ankle - elbow;
       float len = std::max(.01f, simd_length(axis));
-      float height = sqrtf(std::max(.001f, sq(rear ? .294f : .243f) - sq(.5f * len)));
+      float height = sqrtf(std::max(.001f, sq(rear ? .289f : .234f) - sq(.5f * len)));
       V3 mid = between(elbow, ankle, rear ? .54f : .51f) +
                V3{-axis.y, axis.x, 0} * ((rear ? -1.f : 1.f) * height / len);
-      mid.x += rear ? -.009f : -.018f;
-      V3 pale = blend(coat, {.61, .48, .325}, .32f);
-      V3 dark = coat * .58f;
-      skin({{joint + V3{.01f, .12f, 0}, .04f, .038f, coat * .76f},
-            {joint, rear ? .153f : .117f, .087f, coat},
-            {between(joint, elbow, .5f), rear ? .132f : .084f, .082f, coat},
-            {elbow, .071f, .053f, coat},
-            {between(elbow, mid, .51f), rear ? .049f : .038f, .03f, pale},
-            {mid, .037f, .028f, dark},
-            {between(mid, ankle, .25f), .024f, .018f, pale},
-            {between(mid, ankle, .8f), .018f, .016f, pale},
-            {ankle, .025f, .022f, dark},
+      mid.x += rear ? -.024f : -.014f;
+      V3 pale = blend(coat, {.49, .376, .289}, .24f);
+      V3 dark = coat * .48f;
+      skin({{joint + V3{.013f, .112f, 0}, .047f, .034f, coat * .91f},
+            {joint, rear ? .16f : .119f, .086f, coat * .91f},
+            {between(joint, elbow, .42f), rear ? .146f : .087f, .088f, coat},
+            {between(joint, elbow, .76f), rear ? .111f : .068f, .069f, coat * .89f},
+            {elbow, rear ? .08f : .058f, .048f, coat * .85f},
+            {between(elbow, mid, .28f), rear ? .063f : .043f, .037f, pale * .85f},
+            {between(elbow, mid, .73f), rear ? .036f : .03f, .024f, pale},
+            {between(elbow, mid, .95f), .033f, .026f, coat},
+            {mid, .037f, .027f, dark},
+            {between(mid, ankle, .13f), .028f, .021f, coat * .67f},
+            {between(mid, ankle, .36f), .022f, .017f, pale * .91f},
+            {between(mid, ankle, .78f), .018f, .014f, pale},
+            {ankle, .026f, .023f, coat * .75f},
+            {between(ankle, toe, .55f), .018f, .018f, coat * .63f},
             {toe, .022f, .023f, dark}},
-           12, rear ? Haunch : Shoulder);
+           14, rear ? Haunch : Shoulder);
       V3 horn = {.035, .023, .014};
       for (float split : {-.013f, .013f}) {
         V3 hoof = toe + V3{.003f, -.008f, split};
-        skin({{hoof - V3{.033f, 0, 0}, .011f, .006f, horn},
+        float tilt = tuck * (rear ? 1.71f : 2.61f);
+        V3 point = {cosf(tilt), -sinf(tilt), 0};
+        skin({{hoof - point * .033f, .011f, .006f, horn},
               {hoof, .031f, .015f, horn},
-              {hoof + V3{.036f, -.006f, 0}, .022f, .012f, horn},
-              {hoof + V3{.059f, -.013f, 0}, .008f, .004f, horn}},
+              {hoof + point * .036f - V3{0, .006f, 0}, .022f, .012f, horn},
+              {hoof + point * .059f - V3{0, .013f, 0}, .008f, .004f, horn}},
              7, Plain, {0, 0, 1}, 13);
       }
     }
     // A mule deer's beam forks into paired Y-shaped tines.
     void rack(V3 skull, V3 front, V3 vertical, V3 side, float s) {
       auto point = [&](float a, float b, float c) {
-        return skull + front * a + vertical * b + side * (c * s);
+        return skull + front * (a + .009f) + vertical * (b + .028f * smooth(.065, .255, b)) +
+               side * ((c - .009f) * s * (1.f + .047f * s));
       };
-      V3 base = {.125, .072, .039}, ivory = {.536, .404, .25};
-      V3 burr = point(.034f, .065f, .058f);
-      V3 fork = point(.014f, .244f, .232f);
-      V3 branch = point(.108f, .327f, .27f);
-      V3 rear = point(-.094f, .347f, .236f);
-      skin({{burr, .029f, .026f, base},
-            {point(.017f, .102f, .067f), .023f, .021f, base},
-            {point(-.016f, .176f, .137f), .017f, .017f, base * 1.31f},
-            {fork, .016f, .018f, base * 1.46f},
-            {branch, .013f, .012f, base * 1.69f},
-            {point(.216f, .379f, .246f), .009f, .008f, base * 2.2f},
-            {point(.284f, .454f, .201f), .001f, .001f, ivory}},
-           10, Plain, front);
-      auto tine = [&](V3 a, V3 b, V3 c, float radius) {
-        skin({{a, radius, radius, base * 1.37f},
-              {b, radius * .65f, radius * .69f, base * 1.98f},
+      V3 base = {.061, .041, .027}, ivory = {.44, .349, .235};
+      V3 burr = point(.046f, .097f, .053f);
+      V3 fork = point(.019f, .256f + s * .009f, .217f);
+      V3 branch = point(.111f, .322f, .243f + s * .01f);
+      V3 rear = point(-.082f, .347f, .231f);
+      skin({{point(.04f, .065f, .053f), .033f, .033f, base * .76f},
+            {burr, .029f, .031f, base * .83f},
+            {point(.04f, .118f, .065f), .029f, .029f, base * .71f},
+            {point(.036f, .128f, .071f), .032f, .032f, base * .94f},
+            {point(.029f, .138f, .083f), .025f, .025f, base},
+            {point(.015f, .156f, .108f), .021f, .023f, base * 1.07f},
+            {point(.002f, .204f, .168f), .019f, .021f, base * 1.4f},
+            {fork, .019f, .019f, base * 1.72f},
+            {point(.066f, .293f, .235f), .014f, .015f, base * 2.01f},
+            {branch, .015f, .014f, base * 2.19f},
+            {point(.176f, .352f, .246f), .011f, .011f, base * 2.6f},
+            {point(.239f, .397f, .223f), .007f, .007f, base * 3.36f},
+            {point(.263f, .466f + s * .019f, .179f), .001f, .001f, ivory}},
+           16, Beam, front);
+      auto tine = [&](V3 a, V3 b, V3 c, float r) {
+        V3 bow = front * (.012f * s) + side * (.013f * s);
+        skin({{a, r, r, base * 1.79f},
+              {between(a, b, .42f) + bow * .48f, r * .74f, r * .82f, base * 2.2f},
+              {b, r * .69f, r * .7f, base * 2.74f},
+              {between(b, c, .49f) + bow * .56f, r * .4f, r * .42f, base * 3.28f},
               {c, .001f, .001f, ivory}},
-             8, Plain, side);
+             12, Beam, side);
       };
-      tine(fork, rear, point(-.137f, .491f, .223f), .014f);
-      tine(rear, point(-.048f, .404f, .239f), point(-.033f, .532f, .196f), .011f);
-      tine(branch, point(.141f, .422f, .261f), point(.173f, .523f, .238f), .012f);
-      tine(point(.012f, .144f, .104f), point(.055f, .185f, .073f), point(.083f, .242f, .065f), .009f);
+      tine(fork, rear, point(-.122f, .491f + s * .013f, .198f), .017f);
+      tine(rear, point(-.046f, .411f, .228f), point(-.017f, .512f - s * .023f, .186f), .012f);
+      tine(branch, point(.146f, .407f, .227f), point(.16f, .502f + s * .015f, .207f), .013f);
+      tine(point(.025f, .145f, .089f), point(.063f, .183f, .076f), point(.084f, .238f, .055f), .009f);
     }
     void head(const Land &land, const Deer &d, V3 coat, int id, float time, float run, float body,
               float gait) {
       float feed = smooth(.0f, 1.f, .47f + .75f * sinf(time * .734f + id * 1.54f - 1.66f));
       feed *= 1.f - d.alert;
       feed *= 1.f - smooth(.3f, 1.47f, d.speed);
-      float angle = lerp(.96f, -.86f, feed) - run * .66f + .035f * sinf(time * 2.17f) + gait * .065f;
-      float yaw = d.look + .14f * sinf(time * .99f);
+      float angle = lerp(1.025f, -.86f, feed) - run * .66f + .035f * sinf(time * 2.17f) + gait * .065f;
+      float yaw = d.look + .088f * sinf(time * .99f) + .043f * sinf(time * 1.61f + id);
       V3 side = {-sinf(yaw), 0, cosf(yaw)}, forward = {cosf(yaw), 0, sinf(yaw)};
       V3 vertical = {0, 1, 0};
       V3 base = {.358f, .847f + body, 0};
       V3 top = base + forward * (.568f * cosf(angle)) + vertical * (.568f * sinf(angle));
-      float pitch = lerp(-.47f, -1.196f, feed) + .043f * cosf(2.93f * time) + .13f * d.alert;
+      float pitch = lerp(-.554f, -1.22f, feed) + .032f * cosf(2.93f * time) + .091f * d.alert;
       V3 front = forward * cosf(pitch) + vertical * sinf(pitch);
       V3 up = vertical * cosf(pitch) - forward * sinf(pitch);
       // Ground the muzzle on uneven patches without folding the neck.
-      V3 nose = top + front * .345f;
+      V3 nose = top + front * .318f;
       float target = ground(land, nose.x, nose.z) + .097f + .021f * cosf(4.7f * time);
       top.y += feed * (target - nose.y);
-      V3 cream = {.527, .457, .389}, soot = {.014, .011, .009};
-      V3 jaw = blend(cream, coat, .43f), deep = coat * .64f;
-      V3 neck = between(base, top, .54f) + V3{-.032f, .053f, 0};
-      skin({{base - V3{.123f, 0, 0}, .132f, .114f, coat * .8f},
-            {base, .175f, .147f, coat},
-            {between(base, neck, .58f), .156f, .118f, coat},
-            {neck, .118f, .091f, coat * .95f},
-            {between(neck, top, .582f), .097f, .075f, coat},
-            {top, .087f, .067f, coat},
-            {top + front * .039f, .05f, .046f, deep}},
-           16, Bib, side);
-      auto pt = [&](float x, float y, float z) { return top + front * x + up * y + side * z; };
-      skin({{pt(-.074f, 0, 0), .023f, .025f, deep},
-            {pt(-.043f, .002f, 0), .086f, .069f, coat},
-            {pt(.012f, 0, 0), .117f, .094f, coat},
-            {pt(.078f, -.002f, 0), .128f, .1f, coat},
-            {pt(.125f, -.008f, 0), .111f, .084f, coat},
-            {pt(.19f, -.022f, 0), .083f, .063f, coat},
-            {pt(.257f, -.03f, 0), .062f, .051f, coat * .91f},
-            {pt(.319f, -.035f, 0), .044f, .057f, deep},
-            {pt(.346f, -.039f, 0), .023f, .042f, cream}},
-           16, Face, side);
-      float chew = feed * (.003f + .006f * sinf(time * 12.f));
-      skin({{pt(.039f, -.086f, 0), .047f, .063f, jaw},
-            {pt(.144f, -.109f, 0), .031f, .052f, jaw},
-            {pt(.251f, -.092f - chew, 0), .022f, .039f, cream},
-            {pt(.331f, -.088f - chew, 0), .015f, .041f, jaw},
-            {pt(.347f, -.089f - chew, 0), .004f, .038f, soot}},
-           10, Plain, side);
-      skin({{pt(.302f, -.019f, 0), .023f, .047f, soot},
-            {pt(.321f, -.025f, 0), .028f, .057f, soot},
-            {pt(.339f, -.031f, 0), .028f, .057f, soot},
-            {pt(.353f, -.033f, 0), .024f, .048f, soot},
-            {pt(.361f, -.032f, 0), .014f, .037f, soot},
-            {pt(.364f, -.031f, 0), .002f, .019f, soot}},
-           14, Plain, side, 13);
+      V3 cream = {.429, .364, .28}, soot = {.018, .014, .013};
+      V3 jaw = blend(cream, coat, .58f), deep = coat * .52f;
+      V3 neck = between(base, top, .54f) + V3{-.019f, .037f, 0};
+      float bulk = id == 0 ? 1.f : .92f;
+      V3 mane = blend(coat, V3{.061, .049, .043}, .32f);
+      // The neck begins inside the shoulder instead of on top of it.
+      skin({{base - V3{.159f, .055f, 0}, .079f, .079f, coat},
+            {base - V3{.056f, .032f, 0}, .157f, .136f, coat},
+            {between(base, neck, .23f), .174f * bulk, .14f * bulk, coat},
+            {between(base, neck, .57f), .162f * bulk, .126f * bulk, coat * .92f},
+            {neck, .138f * bulk, .108f * bulk, mane},
+            {between(neck, top, .31f), .128f * bulk, .095f * bulk, mane * .91f},
+            {between(neck, top, .61f), .113f * bulk, .084f * bulk, mane},
+            {between(neck, top, .87f), .097f * bulk, .077f * bulk, coat * .79f},
+            {top, .088f, .072f, coat * .84f},
+            {top + front * .047f, .041f, .047f, deep}},
+           24, Bib, side);
+      auto pt = [&](float x, float y, float z) {
+        return top + front * (x * .902f) + up * (y * .923f) + side * (z * .935f);
+      };
+      // Broad cheeks below the cranium and a narrow nasal bridge. The eye
+      // sits in the shallow depression between the brow and cheekbone.
+      skin({{pt(-.101f, -.029f, 0), .021f, .034f, deep},
+            {pt(-.077f, -.018f, 0), .075f, .067f, coat * .86f},
+            {pt(-.036f, -.009f, 0), .112f, .087f, coat * .87f},
+            {pt(.014f, -.009f, 0), .122f, .094f, mane},
+            {pt(.067f, -.009f, 0), .118f, .097f, coat * .76f},
+            {pt(.11f, -.009f, 0), .108f, .09f, coat * .76f},
+            {pt(.142f, -.012f, 0), .092f, .073f, coat * .78f},
+            {pt(.174f, -.018f, 0), .075f, .061f, coat * .84f},
+            {pt(.201f, -.021f, 0), .066f, .054f, coat * .8f},
+            {pt(.243f, -.026f, 0), .057f, .044f, coat * .72f},
+            {pt(.276f, -.029f, 0), .052f, .043f, coat * .93f},
+            {pt(.304f, -.034f, 0), .048f, .046f, jaw},
+            {pt(.326f, -.043f, 0), .035f, .043f, cream * .84f},
+            {pt(.345f, -.056f, 0), .016f, .03f, jaw}},
+           32, Face, side);
+      float chew = feed * (.0034f + .003f * sinf(time * 10.4f));
+      skin({{pt(.003f, -.072f, 0), .035f, .053f, coat},
+            {pt(.064f, -.082f, 0), .045f, .068f, coat * .84f},
+            {pt(.124f, -.087f, 0), .039f, .059f, jaw * .66f},
+            {pt(.165f, -.093f - chew * .3f, 0), .03f, .047f, jaw * .85f},
+            {pt(.205f, -.09f - chew * .6f, 0), .023f, .038f, jaw},
+            {pt(.266f, -.088f - chew, 0), .019f, .033f, cream * .92f},
+            {pt(.307f, -.085f - chew, 0), .019f, .035f, cream},
+            {pt(.324f, -.082f - chew, 0), .016f, .032f, cream * .89f},
+            {pt(.337f, -.081f - chew, 0), .007f, .022f, jaw}},
+           18, Jaw, side);
+      // Short, flattened rhinarium. Keep a pale lower lip and the dark
+      // philtrum under the septum, with the nostrils on the lateral planes.
+      skin({{pt(.285f, -.012f, 0), .017f, .027f, deep},
+            {pt(.307f, -.014f, 0), .021f, .036f, soot * 2.4f},
+            {pt(.329f, -.022f, 0), .023f, .045f, soot * 1.83f},
+            {pt(.343f, -.028f, 0), .022f, .045f, soot * 1.28f},
+            {pt(.351f, -.036f, 0), .019f, .033f, soot},
+            {pt(.354f, -.045f, 0), .009f, .019f, soot},
+            {pt(.355f, -.048f, 0), .004f, .007f, soot}},
+           28, Muzzle, side, 13);
       for (float s : {-1.f, 1.f}) {
-        // Light orbital patch, dark eyelid, lacrimal stripe and inset eye.
-        skin({{pt(.055f, .042f, s * .082f), .008f, .009f, jaw},
-              {pt(.104f, .037f, s * .090f), .031f, .013f, jaw},
-              {pt(.15f, .026f, s * .072f), .022f, .011f, jaw},
-              {pt(.196f, .011f, s * .053f), .003f, .005f, jaw}},
-             10, Plain, side);
-        float blink = 1.f - .87f * smooth(.997f, .9997f, cosf(time * 1.029f));
-        skin({{pt(.075f, .028f, s * .091f), .008f, .007f, soot},
-              {pt(.11f, .028f, s * .098f), .022f * blink, .012f, soot},
-              {pt(.138f, .025f, s * .085f), .009f * blink, .01f, soot},
-              {pt(.179f, .009f, s * .063f), .002f, .004f, deep}},
-             10, Plain, side, 13);
+        V3 shadow = {.003, .002, .001};
+        V3 lip = {.041, .025, .019};
+        skin({{pt(.318f, -.014f, s * .039f), .002f, .003f, soot},
+              {pt(.332f, -.018f, s * .046f), .004f, .004f, shadow},
+              {pt(.343f, -.023f, s * .047f), .006f, .005f, shadow},
+              {pt(.351f, -.03f, s * .042f), .006f, .005f, shadow},
+              {pt(.355f, -.036f, s * .036f), .003f, .003f, lip}},
+             10, Muzzle, side, 13);
+        skin({{pt(.23f, -.07f, s * .026f), .0007f, .001f, deep},
+              {pt(.263f, -.074f, s * .029f), .0016f, .002f, deep},
+              {pt(.291f, -.078f, s * .034f), .0018f, .003f, lip},
+              {pt(.321f, -.079f, s * .034f), .0019f, .003f, lip},
+              {pt(.337f, -.077f, s * .022f), .0017f, .002f, deep}},
+             8, Muzzle, side, 13);
+        float blink =
+            1.f - .97f * smooth(.994f, .9996f, cosf(time * 1.073f + .49f * sinf(time * .463f) + 1.57f));
+        V3 radial = norm(side * s + front * .39f + up * .204f);
+        V3 horizontal = norm(front - side * (s * .458f) + up * .336f);
+        V3 verticalEye = norm(simd_cross(radial, horizontal) * s);
+        V3 center = pt(.109f, .027f, s * .091f);
+        // Concentric, curved almond-shaped strips go from a convex cornea
+        // through the moist eyelid margin and bury the rim in the brow.
+        int slices = close ? 24 : 12;
+        DetailVertex eye[2][24];
+        int layer = 0;
+        auto eyelid = [&](float w, float h, float height, V3 colour, int mat) {
+          auto *row = eye[layer % 2], *prev = eye[1 - layer % 2];
+          for (int n = 0; n < slices; n++) {
+            V2 q = direction(n * tau / slices);
+            float x = q.x * w, y = q.y * h * (1.f - .39f * sq(q.x)) - .002f * sq(q.x) * (w / .03f);
+            V3 pos = center + horizontal * x + verticalEye * y + radial * height;
+            V3 normal = norm(radial + horizontal * (x * 33) + verticalEye * (y * 46));
+            V3 pigment = colour;
+            if (layer == 3)
+              pigment *= .81f - .38f * q.y;
+            if (layer >= 6)
+              pigment *= 1.f - .24f * q.y;
+            row[n] = at(pos, normal, pigment, mat);
+            row[n].pos.w = x;
+            row[n].normal.w = 2.1f + y;
+          }
+          if (layer)
+            for (int n = 0; n < slices; n++) {
+              int next = (n + 1) % slices;
+              triangle(prev[n], row[n], prev[next]);
+              triangle(row[n], row[next], prev[next]);
+            }
+          layer++;
+        };
+        eyelid(.0001f, .0001f, .013f, shadow, 13);
+        eyelid(.0115f, .0038f * blink, .0117f, shadow, 13);
+        eyelid(.0155f, .008f * blink, .0094f, V3{.016, .008, .004}, 13);
+        eyelid(.021f, .0125f * blink, .0073f, V3{.034, .015, .007}, 13);
+        eyelid(.0235f, .0131f * blink, .0065f, shadow, 13);
+        eyelid(.025f, .0137f * blink + .001f, .0066f, soot, 13);
+        eyelid(.028f, .016f * blink + .002f, .0054f, deep * .92f, 12);
+        eyelid(.034f, .023f, .002f, jaw * .73f, 12);
+        eyelid(.044f, .036f, -.009f, jaw * .88f, 12);
         if (close) {
-          bead(pt(.113f, .028f, s * .105f), {.014f, .013f * blink, .01f}, {.008, .004, .002}, 13);
-          bead(pt(.355f, -.028f, s * .042f), {.009, .006, .008}, {.001, .001, .001});
-          skin({{pt(.234f, -.074f, s * .027f), .009f, .019f, cream},
-                {pt(.299f, -.064f, s * .047f), .012f, .012f, cream},
-                {pt(.349f, -.063f, s * .046f), .007f, .008f, cream}},
-               8, Plain, side);
+          // Outer upper lashes follow the opening lid. Their roots share
+          // the eyelid frame and occlude the wet edge when the eye closes.
+          for (int lash = 0; lash < 9; ++lash) {
+            float r = -.92f + .138f * lash;
+            float lift = sqrtf(1.f - r * r) * (.0137f * blink + .001f) * (1.f - .39f * r * r);
+            V3 base =
+                center + horizontal * (r * .025f) + verticalEye * (lift - .0017f * r * r) + radial * .0066f;
+            V3 tip = base + radial * (.004f + .003f * hash(id, lash, 813)) +
+                     verticalEye * (.002f + .003f * blink) - horizontal * .0024f;
+            V3 w = horizontal * .00082f;
+            triangle(at(base - w, radial, soot, 13), at(base + w, radial, soot, 13),
+                     at(tip, radial, shadow, 13));
+          }
+          skin({{pt(.129f, .03f, s * .087f), .002f, .003f, soot},
+                {pt(.139f, .026f, s * .081f), .003f, .003f, deep * .61f},
+                {pt(.153f, .018f, s * .068f), .002f, .002f, deep * .77f},
+                {pt(.159f, .014f, s * .061f), .001f, .001f, deep}},
+               8, Jaw, side);
         }
-        // Broad cupped ears rotate independently toward a disturbance.
-        float flick = .33f * sinf(time * 15 + s) * powf(.5f + .5f * sinf(2.43f * time + s), 8.f);
-        float spread = .83f - .45f * d.alert + flick + .12f * sinf(time * 1.43f + s);
-        V3 root = pt(-.013f, .047f, s * .068f);
-        V3 earDirection = norm(up * cosf(spread) + side * (s * sinf(spread)) - front * (.17f + .48f * run));
-        V3 rim = norm(simd_cross(earDirection, front));
-        auto ear = [&](float t) { return root + earDirection * (t * .234f) - front * (t * t * .024f); };
-        skin({{root, .023f, .016f, deep},
-              {ear(.24f), .029f, .045f, coat},
-              {ear(.56f), .023f, .056f, deep},
-              {ear(.8f), .014f, .043f, deep},
-              {ear(1), .003f, .003f, soot}},
-             12, Ear, rim);
+        // Deep cup, rolled rim, narrow base. The ears swivel behind the
+        // forward-facing branches and each has its own listening motion.
+        float flick = .39f * sinf(time * 15 + s) * powf(.5f + .5f * sinf(2.43f * time + s), 8.f);
+        float spread = (id == 0 ? 1.16f : 1.04f) - (id == 0 ? .19f : .31f) * d.alert + flick * .61f +
+                       .095f * sinf(time * 1.43f + s) + .078f * s;
+        V3 root = pt(-.043f, .045f, s * .078f);
+        V3 earDirection = norm(up * cosf(spread) + side * (s * sinf(spread)) - front * (.39f + .48f * run));
+        V3 rim = norm(simd_cross(earDirection, front + side * (s * (.37f + flick))));
+        auto ear = [&](float t) { return root + earDirection * (t * .268f) - front * (t * t * .019f); };
+        skin({{root, .026f, .019f, deep},
+              {ear(.12f), .025f, .031f, coat},
+              {ear(.29f), .014f, .056f, coat},
+              {ear(.56f), .011f, .067f, coat * .91f},
+              {ear(.74f), .009f, .058f, coat * .76f},
+              {ear(.88f), .006f, .037f, deep},
+              {ear(.96f), .004f, .015f, soot},
+              {ear(1), .002f, .003f, soot}},
+             24, Ear, rim);
         if (id == 0)
           rack(top, front, up, side, s);
       }
     }
     void deer(const Land &land, const Deer &d, int id, float t) {
-      V3 coat = id == 0 ? V3{.181, .108, .066} : id == 1 ? V3{.237, .146, .082} : V3{.266, .128, .053};
+      size_t first = output.size();
+      V3 coat = id == 0 ? V3{.125, .087, .063} : id == 1 ? V3{.173, .105, .059} : V3{.214, .115, .067};
       float stride = smooth(.01f, .37f, d.speed);
       float run = smooth(.92f, 5.2f, d.speed);
-      float gait = sinf((d.phase - .17f) * tau) * stride;
-      float body = .014f * stride * sinf(d.phase * tau * 2) + run * (.069f + .115f * gait);
+      float gait = sinf((d.phase - .313f) * tau) * stride;
+      float body = .014f * stride * sinf(d.phase * tau * 2) + run * (.061f + .116f * gait);
       float breath = .006f * cosf(t * 2.84f);
       for (float s : {-1.f, 1.f})
         for (bool rear : {false, true})
           limb(land, d, coat, s, rear, stride, run, body);
       auto pt = [&](float x, float y) { return V3{x, y + body, 0}; };
-      V3 deep = coat * .75f, rump = {.61, .496, .342};
-      skin({{pt(-.587f, .849f), .026f, .038f, rump},
-            {pt(-.54f, .827f), .159f, .121f, deep},
-            {pt(-.456f, .831f), .202f, .17f, coat},
-            {pt(-.356f, .828f), .217f, .186f, coat},
-            {pt(-.231f, .819f), .198f, .16f, coat},
-            {pt(-.13f, .803f), .195f, .179f, coat},
-            {pt(.008f, .782f), .219f, .196f + breath, coat},
-            {pt(.131f, .773f), .238f, .194f + breath, coat},
-            {pt(.232f, .783f), .244f, .181f, coat},
-            {pt(.343f, .784f), .246f, .181f, coat},
-            {pt(.439f, .782f), .209f, .144f, coat},
-            {pt(.49f, .782f), .138f, .096f, coat},
-            {pt(.511f, .785f), .02f, .027f, deep}},
-           18, Pelt);
+      V3 deep = coat * .68f, rump = {.504, .44, .33};
+      // Rounded croup, pronounced withers and a rib cage that draws up
+      // into the flank. The brisket extends just beyond the foreleg.
+      skin({{pt(-.592f, .836f), .048f, .046f, rump},
+            {pt(-.558f, .823f), .148f, .117f, deep},
+            {pt(-.481f, .835f), .191f, .163f, coat * .94f},
+            {pt(-.389f, .836f), .213f, .181f, coat},
+            {pt(-.288f, .84f), .188f, .166f, coat * .94f},
+            {pt(-.202f, .836f), .176f, .158f, coat * .87f},
+            {pt(-.087f, .807f), .19f, .169f, coat},
+            {pt(.027f, .788f), .216f, .187f + breath, coat * 1.07f},
+            {pt(.139f, .79f), .234f, .19f + breath, coat},
+            {pt(.234f, .81f), .251f, .177f, coat * .88f},
+            {pt(.337f, .804f), .242f, .171f, coat * .96f},
+            {pt(.426f, .792f), .212f, .142f, coat * .84f},
+            {pt(.485f, .797f), .158f, .094f, coat * .83f},
+            {pt(.518f, .812f), .04f, .029f, deep}},
+           24, Pelt);
       float tail = .063f * sinf(t * 9.2f) * powf(.5f + .5f * cosf(t * 1.77f), 6);
       skin({{pt(-.48f, .967f), .044f, .051f, deep},
-            {pt(-.567f, .918f), .042f, .043f, rump},
-            {pt(-.606f, .843f + .063f * run) + V3{0, 0, tail}, .028f, .031f, rump},
-            {pt(-.611f, .794f + .087f * run) + V3{0, 0, tail}, .021f, .023f, {.026, .014, .009}},
-            {pt(-.615f, .743f + .133f * run) + V3{0, 0, tail}, .002f, .003f, {.014, .009, .003}}},
+            {pt(-.567f, .918f), .033f, .032f, rump},
+            // The black-tipped tail hangs down even when bounding.
+            {pt(-.606f, .843f + .009f * run) + V3{0, 0, tail}, .022f, .024f, rump},
+            {pt(-.616f, .799f + .015f * run) + V3{0, 0, tail}, .018f, .019f, rump},
+            {pt(-.619f, .779f + .02f * run) + V3{0, 0, tail}, .019f, .021f, {.026, .014, .009}},
+            {pt(-.622f, .726f + .027f * run) + V3{0, 0, tail}, .003f, .004f, {.014, .009, .003}}},
            10);
+      // Low-frequency guard-hair tones follow the body in local space.
+      // Restrict them to the deer, leaving the shared Skin shader bands intact.
+      for (size_t j = first; j < output.size(); ++j) {
+        auto &v = output[j];
+        if (v.material.w != 12)
+          continue;
+        V3 relative = (v.pos.xyz - origin) / scale;
+        float x = simd_dot(relative, forward), y = simd_dot(relative, up) - body;
+        float stripe = smooth(.93f, 1.055f, y);
+        float saddle = smooth(.56f, .84f, y) * (1.f - smooth(.83f, .99f, y));
+        float shade = smooth(.53f, .2f, y) * (1.f - smooth(.2f, .1f, y));
+        V3 warmth = V3{1.17f, 1.016f, .923f};
+        float fleck = .048f * sinf(18.f * x - 13.f * y + id) + .056f * sinf(31.f * x + 17.f * y);
+        v.material.xyz *= (1.f + fleck) * (V3{1, 1, 1} + (warmth - V3{1, 1, 1}) * saddle);
+        v.material.xyz *= 1.f - .27f * stripe - .14f * shade;
+      }
       head(land, d, coat, id, t, run, body, gait);
+      // Carry a single lighting normal and guard-hair colour across the
+      // overlapping collar and withers. Only blend within the shoulder mass.
+      V3 collar = world({.34f, .835f + body, 0});
+      for (size_t j = first; j < output.size(); ++j) {
+        auto &v = output[j];
+        if (v.material.w != 12 || v.normal.w >= 2.f)
+          continue;
+        V3 delta = (v.pos.xyz - collar) / scale;
+        float h = simd_dot(delta, up), x = simd_dot(delta, forward);
+        float weight = smooth(.322f, .118f, simd_length(delta)) * smooth(-.129f, .013f, h);
+        if (weight <= 0)
+          continue;
+        V3 shoulder = norm(delta - forward * (x * .52f) - up * (h * .34f));
+        v.normal.xyz = norm(blend(v.normal.xyz, shoulder, weight * .85f));
+        v.material.xyz = blend(v.material.xyz, coat * (1.f - .26f * smooth(.01f, .17f, h)), .83f * weight);
+      }
     }
     // Original common raven: a wedge-shaped tail, a heavy arched bill and
     // separated outer primaries. The wrist lags the shoulder during recovery.
     void raven(float t, float exertion) {
-      V3 black = {.009, .011, .014}, blue = {.019, .023, .033}, bill = {.006, .005, .006};
-      skin({{{-.36f, .011f, 0}, .005f, .016f, black},
-            {{-.312f, .009f, 0}, .011f, .073f, blue},
-            {{-.22f, .012f, 0}, .017f, .091f, black},
-            {{-.135f, .003f, 0}, .035f, .055f, blue},
-            {{-.065f, -.009f, 0}, .073f, .071f, black},
-            {{.035f, -.015f, 0}, .088f, .076f, black},
-            {{.109f, 0, 0}, .075f, .067f, blue},
-            {{.155f, .013f, 0}, .052f, .046f, black},
-            {{.198f, .031f, 0}, .059f, .048f, blue},
-            {{.239f, .036f, 0}, .044f, .035f, black},
-            {{.26f, .03f, 0}, .029f, .025f, bill},
-            {{.305f, .028f, 0}, .019f, .011f, bill},
-            {{.329f, .017f, 0}, .003f, .004f, bill}},
-           10, Plain, {0, 0, 1}, 14);
+      V3 black = {.007, .009, .012}, blue = {.019, .026, .042}, bill = {.004, .003, .004};
       float pulse = lerp(smooth(.07f, .76f, sinf(t * .86f - .97f)), 1.f, exertion);
       float beat = t * 19.7f + .49f * sinf(t * 2.17f);
-      float arm = .073f + .77f * pulse * sinf(beat);
-      float hand = arm + .337f * pulse * sinf(beat - 1.81f) - .066f;
+      float sweep = beat + .17f * cosf(beat);
+      float tuck = pulse * smooth(-.45, .92, cosf(sweep));
+      float arm = .094f + .76f * pulse * sinf(sweep);
+      float hand = arm + .43f * pulse * sinf(sweep - 1.81f) - .089f;
+      float keel = .011f * pulse * cosf(sweep + .24f);
+      // Keep the head stable while the keel lifts against the downstroke.
+      origin += up * keel;
+      skin({{{-.248f, .013f, 0}, .012f, .046f, black},
+            {{-.145f, .00f, 0}, .038f, .066f, blue},
+            {{-.08f, -.009f, 0}, .067f, .068f, black},
+            {{.016f, -.014f, 0}, .083f, .076f, black},
+            {{.075f, -.008f, 0}, .077f, .071f, blue},
+            {{.124f, .0f, 0}, .065f, .057f, black},
+            {{.163f, .018f - keel, 0}, .054f, .048f, black},
+            {{.199f, .032f - keel, 0}, .055f, .047f, blue},
+            {{.221f, .035f - keel, 0}, .052f, .044f, black},
+            {{.242f, .035f - keel, 0}, .041f, .031f, bill},
+            {{.266f, .033f - keel, 0}, .025f, .021f, bill},
+            {{.302f, .03f - keel, 0}, .017f, .012f, bill},
+            {{.328f, .022f - keel, 0}, .009f, .006f, bill},
+            {{.333f, .011f - keel, 0}, .002f, .004f, bill}},
+           12, Plain, {0, 0, 1}, 14);
+      // Overlapping rectrices form the raven's wedge-shaped steering tail.
+      float spread = .105f + .015f * sinf(t * 1.7f) + tuck * .02f;
+      for (int i = -5; i <= 5; i++) {
+        float f = i * .2f;
+        V3 root = {-.119f, .004f, f * .048f};
+        V3 tip = {-.39f + .089f * powf(fabsf(f), 1.21f),
+                  .014f + .018f * tuck + .011f * f * f + .013f * sinf(t * 2.27f) +
+                      .024f * f * sinf(t * 1.47f),
+                  spread * f};
+        V3 mid = between(root, tip, .69f) - V3{0, .002f, 0};
+        V3 shade = blend(black, blue, hash(i, 9));
+        skin({{root, .011f, .014f, black},
+              {mid, .006f, .019f, shade},
+              {between(mid, tip, .77f), .003f, .016f, shade},
+              {tip, .001f, .005f, black}},
+             5, Plain, {0, 0, 1}, 14);
+      }
       for (float side : {-1.f, 1.f}) {
+        bead({.218f, .046f - keel, .041f * side}, {.008f, .007f, .006f}, {.003, .002, .002}, 13);
         auto span = [&](float a) { return V3{0, sinf(a), side * cosf(a)}; };
-        V3 shoulder = {.054f, .024f, side * .036f};
-        V3 elbow = shoulder + .136f * span(arm) - V3{.048f, .008f, 0};
-        V3 wrist = elbow + .19f * span(arm) + V3{.072f, .021f, 0};
-        V3 knuckle = wrist + .115f * span(hand) - V3{.039f, .008f, 0};
+        V3 shoulder = {.042f, .021f, side * .04f};
+        V3 elbow = shoulder + .141f * span(arm) - V3{.025f + .027f * tuck, .009f, 0};
+        V3 wrist = elbow + (.191f - .024f * tuck) * span(arm) + V3{.066f, .016f, 0};
+        V3 knuckle = wrist + .121f * span(hand) - V3{.024f + .041f * tuck, .009f, 0};
         V3 back = {-1, 0, 0};
-        skin({{shoulder, .045f, .119f, black},
-              {elbow, .038f, .135f, blue},
-              {wrist, .026f, .132f, black},
-              {knuckle, .013f, .115f, blue},
-              {knuckle + span(hand) * .121f + back * .052f, .007f, .091f, black},
-              {knuckle + span(hand) * .167f + back * .067f, .002f, .042f, black}},
-             8, Plain, back, 14);
-        for (int j = 0; j < 7; j++) {
-          float f = j / 6.f;
-          V3 base = knuckle + back * (f * .19f - .096f);
-          float reach = .189f + .052f * sinf(f * 4.55f + .11f);
-          V3 tip = base + span(hand - .07f * f) * reach + back * (.032f + .084f * f);
-          tip.y -= .053f * pulse * cosf(beat - 1.2f);
-          V3 mid = between(base, tip, .64f);
+        skin({{shoulder, .042f, .103f, black},
+              {elbow, .036f, .111f, blue},
+              {between(elbow, wrist, .54f), .031f, .115f, blue},
+              {wrist, .023f, .123f, black},
+              {knuckle, .016f, .112f, blue},
+              {knuckle + span(hand) * .096f + back * .054f, .008f, .099f, black},
+              {knuckle + span(hand) * .153f + back * .08f, .002f, .046f, black}},
+             10, Plain, back, 14);
+        // Secondary feathers curve around the trailing edge up to the wrist.
+        for (int j = 0; j < 12; j++) {
+          float f = j / 11.f;
+          V3 root = f < .43f ? between(shoulder, elbow, f / .43f) : between(elbow, wrist, (f - .43f) / .57f);
+          V3 tip = root + back * (.153f + .041f * sinf(f * 2.76f)) + .025f * span(arm);
+          tip.y += .009f * sinf(f * 3.f) - .022f * pulse * cosf(beat);
+          V3 mid = between(root, tip, .69f) + V3{0, -.006f, 0};
+          V3 shade = blend(black, blue, hash(j, 7));
+          skin({{root, .012f, .024f, black},
+                {mid, .007f, .025f, shade},
+                {between(mid, tip, .8f), .003f, .019f, shade},
+                {tip, .001f, .012f, black}},
+               5, Plain, span(arm), 14);
+        }
+        // The outer primaries separate at their tips and bend under load.
+        for (int j = 0; j < 9; j++) {
+          float f = j / 8.f;
+          V3 base = knuckle + back * (f * .206f - .096f);
+          float reach = .162f + .095f * sinf(f * 4.08f + .16f) + .012f * hash(j, 731);
+          V3 tip = base + span(hand - .026f * f) * reach + back * (.021f + .119f * f + .022f * tuck);
+          tip.y -= .053f * pulse * cosf(beat - 1.2f) + .013f * f;
+          V3 mid = between(base, tip, .62f) - back * (.019f * (1.f - f));
           mid.y += .007f;
-          skin({{base, .008f, .027f, black}, {mid, .004f, .017f, blue}, {tip, .001f, .005f, black}}, 5, Plain,
-               back, 14);
+          V3 shade = blend(black, blue, hash(j, 16));
+          skin({{base, .008f, .023f, black},
+                {mid, .004f, .021f, shade},
+                {between(mid, tip, .63f), .003f, .012f, shade},
+                {tip, .001f, .004f, black}},
+               5, Plain, back, 14);
         }
       }
     }
@@ -611,6 +897,7 @@ struct Wildlife {
                    right,
                    d.size,
                    distance < 76 * player.zoom};
+      skin.detail = smooth(9.6f, 3.3f, distance / player.zoom);
       skin.deer(land, d, i, float(clock) + 8.91f * i);
     }
     return vertices;

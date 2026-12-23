@@ -1,61 +1,32 @@
 # Yosemite Simulator
 
-[Português](LEIA-ME.md) · [Download for Mac](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.4.0/Yosemite-2.4-macOS-arm64.zip) · [A living valley · 36 s](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.4.0/Yosemite-2.4.mp4) · [Compare 2.3 and 2.4](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.4.0/Yosemite-2.4.html) · [Compare 2.2 and 2.3](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.3.0/Yosemite-2.3.html) · [Light in the valley · 36 s](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.3.0/Yosemite-2.3.mp4) · [Valley tour · 54 s](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.1.0/Yosemite-Simulator.mp4) · [All releases](https://github.com/felipelmc/yosemite-simulator/releases)
+[Português](LEIA-ME.md) · [Download for Mac](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.5.0/Yosemite-2.5-macOS-arm64.zip) · [Watch Wild Yosemite · 54 s](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.5.0/Yosemite-2.5.mp4)
 
-[![Mule deer and a raven in El Capitan Meadow, captured in the game](capturas/v2.4/herd.jpg)](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.4.0/Yosemite-2.4.mp4)
+[![The last sunlight on El Capitan above the Merced River, rendered in Yosemite Simulator](capturas/v2.5/merced.jpg)](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.5.0/Yosemite-2.5.mp4)
 
 When I went to California, heavy snow kept me from visiting Yosemite. I kept wondering what it would feel like to stand under those cliffs, hear the falls and walk into the trees. So I built a way in.
 
-Yosemite Simulator is a first-person exploration game for Apple Silicon Macs. Walk off the trail, ride through Curry Village, or follow the sound of the Merced River. There’s no timer or prescribed route. Everything runs offline. The interface is in Brazilian Portuguese.
+**Yosemite Simulator 2.5** is a first-person exploration game for Apple Silicon Macs. Walk off the trail, ride through Curry Village and stop wherever you like. The valley runs offline, with a Brazilian Portuguese interface.
 
-## A living valley · 2.4
+## A few places to stop
 
-Press **3** and stand still for a moment. One deer may lift its head while the other two graze. Use **B** to watch from a distance. Approach on foot or ride in on a bike and the herd will pick an escape route around obstacles. Look up as the two ravens climb away from the commotion. This first wildlife encounter is local to El Capitan Meadow.
-
-| Under the canopy | Below Vernal Fall |
+| Yosemite Creek · **4** | The pine grove · **0** |
 | --- | --- |
-| ![Sunlight and fallen wood in the pine grove](capturas/v2.4/forest.jpg) | ![Scanned boulders at the water’s edge](capturas/v2.4/granite.jpg) |
-| **0 · Pinheiral**. Walk around the fallen trunk and look up. The branches have depth as you turn. | **9 · Mist Trail**. Look down to the right. The spray catches the wet edges of two different scanned boulders. |
+| ![A black bear in the grass along Yosemite Creek](capturas/v2.5/creek-bear.jpg) | ![A gray squirrel eating on a fallen log](capturas/v2.5/squirrel.jpg) |
+| Press **O** and watch the bear lower its nose to the grass. Across the river at **2**, look for another black bear with a cinnamon coat. | Wait by the fallen trunk. The squirrel feeds with both paws and can scramble up a pine. There’s another one by the path at **6**. |
 
-At **8**, press **G** to let the afternoon pass. Press it again to hold the light. Watch the ground under the porches as the windows brighten. **I** switches the local indirect light on and off for comparison.
+**On foot, press O to follow an animal with your binoculars.** The binoculars keep the animal in focus while you stay in place. Scroll to zoom without losing the subject. Press **O** again to leave, or move the mouse to take over the framing. **B** puts the binoculars away. Animals move on their own, so their positions can change.
 
-[Slide between eight matched views](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.4.0/Yosemite-2.4.html) in a standalone HTML file. The [36-second film](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.4.0/Yosemite-2.4.mp4) follows the new grove, the ravens, the deer, the tree crowns and the falls before sunset in Curry Village.
-
-## A closer look · 2.3
-
-[Download the interactive comparison](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.3.0/Yosemite-2.3.html) and open the file in a browser. Drag the divider across eight matching views rendered in Metal. The viewer works offline. The game runs as a native Mac app.
-
-| At the river | At the end of the day |
+| El Capitan Meadow · **3** | Glacier Point · **7** |
 | --- | --- |
-| ![Low shrubs and reflections at Valley View](capturas/v2.3/place1.jpg) | ![Cabins seen from the bike at dusk](capturas/v2.3/camp.jpg) |
-| **2 · Valley View** — Look across the water. The shrubs now continue along the far bank, and the reflection reaches both edges of the frame. | **8 · Curry Village** — Press **T** at midday and ride past the porches. Curtains, lights and gear vary from cabin to cabin. |
+| ![Mule deer among the lupines](capturas/v2.5/flowers.jpg) | ![Half Dome in the last light of the day](capturas/v2.5/glow.jpg) |
+| Look for a flick of an ear above the flowers. Listen as a gust moves across the meadow, then follow a raven against the granite. | From daylight, press **T** once, then **G**. Watch the shadow climb Half Dome over the next 24 seconds. Press **G** again to hold the light. |
 
-At **6**, follow the broken granite steps to Vernal Fall. Water spills over the lip in separate streams. Foam gathers around the rock ledges. Press **9** to skip to the spray.
-
-## Wind and water
-
-Start at **3** and look down. Watch the breeze travel across the meadow before it reaches the branches. Walk through the grass and turn around to see the stems spring back. At **5**, walk straight into the shallows. The ripples follow your footsteps, even with the sound muted.
-
-At **9**, look across the wet boulders toward Vernal Fall. Face the spray, then turn away. The roar moves to the other side of your headphones. Water already on the lens keeps sliding. Press **L** to wipe it or switch off *Gotas na lente* in settings.
-
-![Snow between the cabins and tracks in Curry Village](capturas/v2.2/snow.jpg)
-
-Try **8** in daylight, press **T** twice and walk a few steps. Turn around. The snow that once kept me from seeing Yosemite now holds my footprints.
-
-## A first visit
-
-| | |
-| --- | --- |
-| ![A close look at the spray and granite below Vernal Fall](capturas/v2.3/place8.jpg) | ![Riding past the wooden cabins](capturas/v2.1/bike.jpg) |
-| **6 · Vernal Fall** — Walk upstream on the left bank of the image. Press **9** to start in the spray at the foot of the falls. | **8 · Curry Village** — Press **E** to get on your bike. Ring the bell with **R** as you pass the cabins. |
-| ![Canvas tents and camp chairs](capturas/v2.3/tents.jpg) | ![Half Dome catching the last light of the day](capturas/v2.1/evening.jpg) |
-| **T · Seasons** — Cycle through daylight, dusk and snowfall. Watch snow collect on the tent roofs. | **7 · Glacier Point** — Press **H** to hide the interface, then use **B** to look across at Half Dome. |
+For the sound of the falls, follow the water upstream from **6** or jump to **9**. Turn toward the spray, watch the granite glisten and press **L** to wipe the lens. For a quieter ride, start at **8** and take the bike past the cabins at dusk.
 
 ## Play
 
-The native build requires **macOS 14 or later** and **Apple Silicon**. Unzip the [Mac release](https://github.com/felipelmc/yosemite-simulator/releases/tag/v2.4.0), move `Yosemite.app` to Applications and open it. This is an ad hoc signed, unnotarized build. macOS may block a copy downloaded from the internet. You can also build it locally using the instructions below.
-
-The [portable web edition](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.1.0/Yosemite-Web.zip) runs in Chrome with WebGL 2. Unzip it and open `Yosemite.html`. It preserves the original seven photographic viewpoints and walking mode. The bicycle, cabins, close waterfall approach and higher-resolution terrain are exclusive to the native edition.
+Unzip the [Mac download](https://github.com/felipelmc/yosemite-simulator/releases/download/v2.5.0/Yosemite-2.5-macOS-arm64.zip), move `Yosemite.app` to Applications and open it. Requires **macOS 14 or later on Apple Silicon**. The app has an ad hoc signature and has not been notarized by Apple. macOS may block the downloaded copy. You can also build from source below.
 
 | Controls | In the native game |
 | --- | --- |
@@ -69,29 +40,27 @@ The [portable web edition](https://github.com/felipelmc/yosemite-simulator/relea
 | 4–6 | Yosemite Falls, Mirror Lake, Vernal Fall |
 | 7–9 | Glacier Point, Curry Village, Mist Trail |
 | M | Place a destination marker or travel anywhere on the map |
-| B or scroll | Use binoculars or adjust zoom |
+| O | Follow an animal on foot or stop following |
+| B or scroll | Use binoculars or adjust the zoom up to 16× |
 | T · V | Change the weather or mute the sound |
 | L | Wipe the lens near a waterfall |
 | C | Save a photograph in `~/Pictures/Yosemite` |
 | F · H | Toggle fullscreen or hide the interface |
 | Esc | Release the cursor, then open settings for render scale, volume, lens droplets and birdsong |
 
-## How the valley works
+## Inside the valley
 
-![Pines on the hillside below Tunnel View](capturas/v2.3/woods.jpg)
+The native Metal renderer covers about 27 × 19 km around Yosemite Valley using [USGS elevation data](https://data.usgs.gov/datacatalog/data/USGS%3A77ae0551-c61e-4979-aedd-d797abdcde0e). The same ridges that break the skyline cast shadows across the valley, the haze and the reflected landscape. Nearby light scatters off the ground, foliage and cabin walls.
 
-- **Terrain.** A roughly 27 × 19 km section of Yosemite Valley and its surroundings uses [USGS elevation data](https://data.usgs.gov/datacatalog/data/USGS%3A77ae0551-c61e-4979-aedd-d797abdcde0e) sampled on a two-metre grid. Concentric terrain meshes cover the foreground and distant ridgelines. Six viewpoints blend photographic detail into the granite.
-- **Forest.** Roughly 5.8 million trees have stable world positions. Nearby trunks and branches, young pines, ferns, exposed roots, fallen wood and patches of leaf litter add close-up detail. Individual features fade according to camera distance. Eight instanced crowns combine branching meshes, curved textured sprays and individual needles. Whole-tree images begin blending in at 88 m, completing the transition by 141 m.
-- **Surface detail.** Two boulders and one fallen trunk use [Poly Haven photogrammetry](SCANS.md) from South Africa. The rocks have a separate granite grain layer. These are representative objects placed on Yosemite terrain.
-- **Lighting.** Metal traces rays through a local grid of terrain and object proxies. A first diffuse bounce and emissive window light reach nearby surfaces even when the source is outside the frame. Farther from the viewer, the renderer returns to its ambient model.
-- **Water.** The renderer draws a reflected view of the landscape. Moving layers of water, rapids, drifting spray and directional audio bring the approach to Vernal Fall to life.
-- **Village.** The cabin exteriors, canvas tents, porches and picnic tables are an interpretation of [Curry Village](https://www.nps.gov/places/000/curry-village.htm). Buildings have no interiors.
+![Sunlight through a spreading oak by Yosemite Creek](capturas/v2.5/oak.jpg)
 
-The scenery is approximate. Vegetation and water are simulated, some detail transitions remain visible, and the map covers only part of the national park. In-game cycling and terrain traversal are unconstrained by real park rules. For a real visit use the [National Park Service guide](https://www.nps.gov/yose/planyourvisit/index.htm).
+Around 5.8 million trees have fixed positions. Nearby crowns use 3D branches and foliage. At a distance they blend into images. Oaks lose their leaves in snow. Two boulders and one fallen trunk use [Poly Haven scans from South Africa](SCANS.md). The animals are animated 3D models with local routines and individual reactions to the visitor.
+
+This is an interpretation of part of the park. The plant and animal locations, water, trails and cabin exteriors are approximate. Some transitions in detail remain visible. For a real trip, consult the [National Park Service](https://www.nps.gov/yose/planyourvisit/index.htm).
 
 ## Build from source
 
-On an Apple Silicon Mac with Xcode Command Line Tools installed, clone the repository and run the following commands. The build restores the elevation grid from five compressed parts, checks its SHA-256 digest and signs the app locally.
+On an Apple Silicon Mac with Xcode Command Line Tools installed, run
 
 ```sh
 git clone https://github.com/felipelmc/yosemite-simulator.git
@@ -100,44 +69,10 @@ cd yosemite-simulator
 open Yosemite.app
 ```
 
-The native code uses Objective-C++, AppKit, Metal and AVFoundation. The processed assets are included in the repository. There is no external game engine or network service to configure.
-
-<details>
-<summary>Rendering checks, demo recording and web build</summary>
-
-```sh
-out="$(mktemp -d)"
-game=./Yosemite.app/Contents/MacOS/Yosemite
-"$game" --render "$out"
-"$game" --test "$out"
-"$game" --elements "$out"
-"$game" --living "$out"
-"$game" --continuity
-"$game" --benchmark
-```
-
-The checks capture the ten starting points, test movement to the waterfall, riding and braking, exercise the map and audio resources, and compare frames across 16 scenery cell boundaries with a moving and a stationary camera. The elements test checks gust strength, spray exposure and water contact, then saves images of the effects. The living test checks animal behavior, scanned meshes, sun controls and pixel differences with the indirect light switched on and off. The benchmark measures six scenes offscreen at 2560 × 1080.
-
-Run `./scripts/weather-reel.sh --living` with Node.js and FFmpeg (with drawtext and libx264) to capture six scripted passes in Metal. The offline stereo mix uses the wind, exposure, direction and foot contacts recorded for every frame. `./scripts/demo.sh` records the longer valley tour with the current renderer. Both export 1920 × 1080 at 30 fps.
-
-To recreate the 2.4 comparison, supply the matching native headers and built bundle for each version to the same capture driver. The original JPEG files are embedded in the viewer.
-
-```sh
-./scripts/pairs.sh /path/to/2.3/native /path/to/2.3/Yosemite.app "$out/before"
-./scripts/pairs.sh native Yosemite.app "$out/after"
-node scripts/compare.mjs --living "$out/before" "$out/after"
-```
-
-For the earlier comparison, run both `--render` and `--elements` with each native version in separate output directories. Pass them to `node scripts/compare.mjs /path/to/2.2 /path/to/2.3`. The standalone HTML contains the original JPEG frames.
-
-For the TypeScript and Three.js edition, use Node.js 24 and `npm ci`, then `npm run dev`. Run `npm test` with Chrome installed to build and test the offline HTML file.
-
-</details>
+The build reconstructs and verifies the elevation grid and signs the app locally. See [rendering and test notes](REALISMO.md) for capture commands and measurements. The separate [web project](WEB.md) uses TypeScript and Three.js.
 
 ## Credits
 
 This is an independent project. The National Park Service provided park references and field recordings. Additional assets come from the USGS, Wikimedia Commons, Mapzen and [Poly Haven](https://polyhaven.com/license). The films draw on photography by Nitesh Aggerwal, Steffen Schmitz, Jarek Tuszyński, Quentin Dr and Thomas Wolf (www.foto-tw.de), and wind recorded by Robert EA Harvey. The edits are available under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 
 See the [full asset credits and licenses](public/fontes.txt), [photo metadata](public/images/credits.json) and [software notices](public/licenses) for individual terms, original sources and adaptations.
-
-[Notas de realismo, referências e testes em português](REALISMO.md)

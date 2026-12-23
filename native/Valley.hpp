@@ -267,8 +267,27 @@ struct Land {
               continue;
             float h = (5 + hash(i, j, 33) * 22 + noise(x * .022, z * .022) * 9) *
                       (1. - .58f * smooth(.43, .86, slope));
-            trees.push_back(
-                {{x, s.h, z, h}, {hash(i, j, 3) * 6.28f, hash(i, j, 98), hash(i, j, 65), hash(i, j, 16)}});
+            // Riparian groves and occasional open-grown oaks at lower elevations.
+            // Reserve the integer part of info.y for species, keeping info.w for distance thinning.
+            float type = 0, roll = hash(i, j, 361);
+            if (roll < .026f) {
+              type = 2;
+              h *= .81f;
+            } else if (s.h < 1760 && slope < .54f) {
+              float low = (1 - smooth(1380, 1760, s.h)) * (1 - smooth(.25, .54, slope));
+              float bank = 0;
+              for (int d : {-9, 9}) {
+                bank = std::max(bank, std::max(sample(x + d, z).wet, sample(x, z + d).wet));
+              }
+              float grove = smooth(.29f, .8f, noise(.016f * x + 31, .016f * z + 24));
+              if (roll < .026f + low * (.073f + .315f * grove + .51f * bank)) {
+                type = 1;
+                h = clamp(h * .51f + 3.1f, 6.2f, 19.5f);
+              }
+            }
+            trees.push_back({{x, s.h, z, h},
+                             {hash(i, j, 3) * 6.28f, type + std::min(.9999f, hash(i, j, 98)), hash(i, j, 65),
+                              hash(i, j, 16)}});
           }
         cell.n = (int)trees.size() - cell.first;
         if (cell.n) {
@@ -308,7 +327,11 @@ struct Walker {
                                                   immersed ? force : -force};
   }
   float x = 0, y = 0, z = 0, yaw = 0, pitch = 0, vx = 0, vz = 0, vy = 0, dist = 0, steps = 0, speed = 0,
-        wet = 0, zoom = 1;
+        wet = 0, zoom = 1, focus = 0, aperture = 0;
+  void focusAt(float distance, float strength = 1) {
+    focus = distance;
+    aperture = strength;
+  }
   bool grounded = true, border = false, cycling = false;
   float roll = 0, steer = 0, velocity = 0, ridden = 0;
   void mount() {
