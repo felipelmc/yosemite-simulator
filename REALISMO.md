@@ -87,7 +87,7 @@ O [guia de arquitetura do parque](https://www.nps.gov/yose/learn/management/uplo
 
 ## Testes do aplicativo 2.6
 
-No Apple M4 Pro, o teste sem janela usa saída de 2.660 × 1.080 e escala de renderização de 124%. Cada média abaixo considera 120 quadros depois de seis de aquecimento. A coluna ciclo inclui simulação, envio dos comandos e espera pela GPU. O tempo na tela varia com a resolução e a carga do Mac.
+No Apple M4 Pro, o teste sem janela usa saída de 2.560 × 1.080 e escala de renderização de 124%. Cada média abaixo considera 120 quadros depois de seis de aquecimento. A coluna ciclo inclui simulação, envio dos comandos e espera pela GPU. O tempo na tela varia com a resolução e a carga do Mac.
 
 | Ponto | GPU em ms | Ciclo em ms |
 | --- | ---: | ---: |
